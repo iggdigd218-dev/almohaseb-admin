@@ -2480,6 +2480,12 @@ class Rtdb {
       'is_frozen': freeze,
       'frozen_at': DateTime.now().millisecondsSinceEpoch,
     });
+    await touchSubscriberSummary(
+      wsId,
+      patch: <String, dynamic>{
+        'isFrozen': freeze,
+      },
+    );
   }
 
   /// 2. فك ارتباط المعرف (Unlink Device ID)
