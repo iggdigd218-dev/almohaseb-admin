@@ -7017,7 +7017,7 @@ void showGeneratePasswordResetCodeDialogForEntry(
             if (ctx.mounted && active != null) {
               setDState(() {
                 generatedCode = '${active['code'] ?? ''}'.trim();
-                expiresAtMs = Rtdb.asMs(active['expires_at']);
+                expiresAtMs = asMs(active['expires_at']);
                 infoMsg = 'يوجد كود استرجاع نشط حالياً صادر لهذه المنشأة.';
               });
             }
@@ -7181,7 +7181,7 @@ void showGeneratePasswordResetCodeDialogForEntry(
                                 setDState(() {
                                   loading = false;
                                   generatedCode = '${res['code'] ?? ''}'.trim();
-                                  expiresAtMs = Rtdb.asMs(res['expires_at']);
+                                  expiresAtMs = asMs(res['expires_at']);
                                   infoMsg = 'تم توليد كود الاسترجاع بنجاح ✓';
                                 });
                                 onRefresh?.call();
@@ -7262,7 +7262,7 @@ void showGeneratePasswordResetCodeDialogForEntry(
                           setDState(() {
                             loading = false;
                             generatedCode = '${res['code'] ?? ''}'.trim();
-                            expiresAtMs = Rtdb.asMs(res['expires_at']);
+                            expiresAtMs = asMs(res['expires_at']);
                             infoMsg = 'تم تجديد كود الاسترجاع بنجاح ✓';
                           });
                           onRefresh?.call();
