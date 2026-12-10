@@ -2186,7 +2186,7 @@ class Rtdb {
     void addOrMergeDevice(String rawId, Map data) {
       if (_isDeviceMapRevoked(data)) return;
       final devWs = asStr(data['workspace_id'] ?? data['workspaceId']);
-      if (devWs.isNotEmpty && devWs != wsId) return;
+      if (devWs.isNotEmpty && devWs != ws) return;
       final d = ConnectedDevice.fromJson(rawId, data);
       final k = d.deviceId.trim().toUpperCase();
       if (k.isEmpty || revokedIds.contains(k)) return;
