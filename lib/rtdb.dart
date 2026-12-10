@@ -2165,6 +2165,19 @@ class Rtdb {
         }
       }
     } catch (_) {}
+    try {
+      final evNode = preloadedNode != null
+          ? preloadedNode['evictions']
+          : (clientOverride == null
+              ? await _get('workspaces/$enc/evictions')
+              : null);
+      if (evNode is Map) {
+        for (final k in evNode.keys) {
+          final clean = '$k'.trim().toUpperCase();
+          if (clean.isNotEmpty) revokedIds.add(clean);
+        }
+      }
+    } catch (_) {}
 
     // قراءة أجهزة المنشأة (Roster & Devices) مع منع التكرار بالـ ID أو البصمة دون طمس الأجهزة المتعددة لنفس المالك
     final rawDevices = <ConnectedDevice>[];
@@ -2172,6 +2185,8 @@ class Rtdb {
 
     void addOrMergeDevice(String rawId, Map data) {
       if (_isDeviceMapRevoked(data)) return;
+      final devWs = asStr(data['workspace_id'] ?? data['workspaceId']);
+      if (devWs.isNotEmpty && devWs != wsId) return;
       final d = ConnectedDevice.fromJson(rawId, data);
       final k = d.deviceId.trim().toUpperCase();
       if (k.isEmpty || revokedIds.contains(k)) return;
@@ -2590,9 +2605,20 @@ class Rtdb {
         }
       }
     } catch (_) {}
+    try {
+      final ev = await _get('workspaces/$enc/evictions');
+      if (ev is Map) {
+        for (final k in ev.keys) {
+          final clean = '$k'.trim().toUpperCase();
+          if (clean.isNotEmpty) revokedIds.add(clean);
+        }
+      }
+    } catch (_) {}
 
     void addOrMerge(String rawId, Map data) {
       if (_isDeviceMapRevoked(data)) return;
+      final devWs = asStr(data['workspace_id'] ?? data['workspaceId']);
+      if (devWs.isNotEmpty && devWs != wsId) return;
       final d = ConnectedDevice.fromJson(rawId, data);
       final k = d.deviceId.trim().toUpperCase();
       if (k.isEmpty || revokedIds.contains(k)) return;
