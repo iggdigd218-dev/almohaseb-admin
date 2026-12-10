@@ -1,9 +1,9 @@
 {
-  "version": "1.8.15+65",
-  "sha256": "85fa60c0f3e632a42f5aa999eb033592a06a17a911d94e0d8bc4d92e4804ad99",
+  "version": "1.8.16+66",
+  "sha256": "90e59c4a3191912105ef5f49fa4010f15ffc513a70add0421982ca886bc00ed7",
   "sha256Variants": {
-    "arm64": "85fa60c0f3e632a42f5aa999eb033592a06a17a911d94e0d8bc4d92e4804ad99",
-    "armv7": "839b77d5d0f0c2f0965ccdce0d818fc1acd3787db0188c3bfd331e917b7feecc"
+    "arm64": "90e59c4a3191912105ef5f49fa4010f15ffc513a70add0421982ca886bc00ed7",
+    "armv7": "e2005c68741685f2a2db3d504d046df3a49c0e3b970b7719774f9cc6ef45aeb0"
   },
   "releaseUrl": "https://github.com/iggdigd218-dev/almohaseb-admin/releases/tag/admin-latest",
   "downloads": {
@@ -20,6 +20,6 @@
       "armv7": "https://github.com/iggdigd218-dev/almohaseb-admin/releases/download/admin-latest/license-admin-armv7.apk"
     }
   },
-  "publishedAt": "2026-12-09T22:02:15Z",
+  "publishedAt": "2026-12-10T17:59:00Z",
   "notes": "• مزامنة حالة التجميد والتعليق الفوري (isFrozen) داخل فهرس المشتركين السريع فور التنفيذ لتطابق شاشة الحظر السحابي في المحاسب v2 وبلاس.\n• تحصين قواعد قراءة قائمة قسائم التفعيل (vouchers) لتقتصر على حسابات الإدارة المعتمدة مع السماح بالتحقق من الكود الفردي عند التفعيل."
 }
