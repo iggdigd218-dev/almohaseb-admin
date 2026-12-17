@@ -110,6 +110,7 @@ jobs:
           ADMIN_REFRESH_TOKEN: ${{ secrets.ADMIN_REFRESH_TOKEN }}
           ADMIN_SERVICE_EMAIL: ${{ secrets.ADMIN_SERVICE_EMAIL }}
           ADMIN_SERVICE_PASSWORD: ${{ secrets.ADMIN_SERVICE_PASSWORD }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           VER=$(grep -E '^version:' pubspec.yaml | awk '{print $2}')
           NAME="${VER%%+*}"; BUILD="${VER##*+}"
@@ -169,18 +170,52 @@ jobs:
               -d "$(python3 -c "import json,os;print(json.dumps({'email':os.environ['ADMIN_SERVICE_EMAIL'],'password':os.environ['ADMIN_SERVICE_PASSWORD'],'returnSecureToken':True}))")" \
               | python3 -c "import json,sys;print(json.load(sys.stdin).get('idToken',''))" 2>/dev/null || true)
           fi
-          if [ -z "$IDTOK" ]; then
-            echo "::warning::أسرار هوية المشرف غير مضبوطة بعد في هذا المستودع — أضف ADMIN_SERVICE_EMAIL و ADMIN_SERVICE_PASSWORD (أو ADMIN_RTDB_REFRESH_TOKEN)."
-            exit 0
+          ACCESS_TOK=""
+          if [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
+            ACCESS_TOK=$(python3 - <<'PY' 2>/dev/null || true
+          import base64, json, os, subprocess, time, urllib.parse, urllib.request
+          raw = os.environ["FIREBASE_SERVICE_ACCOUNT"].strip()
+          if not raw.startswith("{"):
+              raw = base64.b64decode(raw).decode("utf-8")
+          sa = json.loads(raw)
+          hdr = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()).rstrip(b"=")
+          now = int(time.time())
+          claim = base64.urlsafe_b64encode(json.dumps({
+              "iss": sa["client_email"],
+              "scope": "https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email",
+              "aud": "https://oauth2.googleapis.com/token",
+              "iat": now,
+              "exp": now + 3600,
+          }).encode()).rstrip(b"=")
+          with open("/tmp/sa_key_adm.pem", "w", encoding="utf-8") as f:
+              f.write(sa["private_key"])
+          sig = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", "/tmp/sa_key_adm.pem"], input=hdr + b"." + claim)
+          os.remove("/tmp/sa_key_adm.pem")
+          jwt = (hdr + b"." + claim + b"." + base64.urlsafe_b64encode(sig).rstrip(b"=")).decode()
+          data = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt}).encode()
+          tok_resp = json.load(urllib.request.urlopen(urllib.request.Request("https://oauth2.googleapis.com/token", data=data), timeout=15))
+          print(tok_resp.get("access_token", ""))
+          PY
+            )
           fi
-          if [ -z "$IDTOK" ]; then
-            echo "::warning::تعذّر تبادل ADMIN_RTDB_REFRESH_TOKEN إلى id_token — راجع صلاحية السر في إعدادات المستودع."
+          if [ -z "$IDTOK" ] && [ -z "$ACCESS_TOK" ]; then
+            echo "::warning::تعذّر الحصول على رمز صلاحية لنشر بيان تحديث الأدمن في Firebase."
             exit 0
           fi
           publish_admin_manifest() {
-            if ! curl -s -f -X PUT -H "Content-Type: application/json; charset=utf-8" -d @build/release/admin_version.json "$1?auth=$IDTOK"; then
-              echo "::warning::فشل نشر بيان تحديث الأدمن إلى ${1##*/}"
+            if [ -n "$ACCESS_TOK" ]; then
+              if curl -s -f -X PUT -H "Content-Type: application/json; charset=utf-8" -H "Authorization: Bearer $ACCESS_TOK" -d @build/release/admin_version.json "$1"; then
+                echo "✔ تم نشر بيان تحديث الأدمن إلى ${1##*/} عبر Service Account"
+                return 0
+              fi
             fi
+            if [ -n "$IDTOK" ]; then
+              if curl -s -f -X PUT -H "Content-Type: application/json; charset=utf-8" -d @build/release/admin_version.json "$1?auth=$IDTOK"; then
+                echo "✔ تم نشر بيان تحديث الأدمن إلى ${1##*/} عبر IDTOK"
+                return 0
+              fi
+            fi
+            echo "::warning::فشل نشر بيان تحديث الأدمن إلى ${1##*/}"
           }
           publish_admin_manifest "https://nexora-broker-default-rtdb.europe-west1.firebasedatabase.app/system/admin_version_manifest.json"
           publish_admin_manifest "https://nexora-broker-default-rtdb.europe-west1.firebasedatabase.app/workspaces/_registry/system/admin_version_manifest.json"

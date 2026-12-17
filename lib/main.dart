@@ -5719,6 +5719,7 @@ class _OwnerCompanionScreenState extends State<OwnerCompanionScreen> {
     if (!mounted) return;
     final actions = List<Map<String, dynamic>>.from(pendingAdminActions);
     if (actions.isEmpty) return;
+    final selected = <int>{...List<int>.generate(actions.length, (i) => i)};
     final approved = await showDialog<List<int>>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -5727,7 +5728,6 @@ class _OwnerCompanionScreenState extends State<OwnerCompanionScreen> {
           width: 440,
           child: StatefulBuilder(
             builder: (bctx, setLocal) {
-              final selected = <int>{...List<int>.generate(actions.length, (i) => i)};
               return SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -5783,8 +5783,7 @@ class _OwnerCompanionScreenState extends State<OwnerCompanionScreen> {
           ),
           FilledButton.icon(
             icon: const Icon(Icons.check_circle_outline_rounded, size: 16),
-            onPressed: () => Navigator.pop(
-                ctx, List<int>.generate(actions.length, (i) => i)),
+            onPressed: () => Navigator.pop(ctx, selected.toList()..sort()),
             label: const Text('تنفيذ المعتمد'),
           ),
         ],
