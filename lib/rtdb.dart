@@ -105,6 +105,17 @@ class Rtdb {
   Rtdb._();
   static final Rtdb instance = Rtdb._();
 
+  /// مُنشئ مخصص لأغراض الاختبارات البرمجية لتجاوز الـ client وعنوان القاعدة والتوكن.
+  Rtdb.testInstance({
+    http.Client? client,
+    String? baseUrl,
+    String? adminToken,
+  }) {
+    if (client != null) clientOverride = client;
+    if (baseUrl != null) this.baseUrl = baseUrl;
+    if (adminToken != null) authToken = adminToken;
+  }
+
   final http.Client _client = http.Client();
   http.Client? clientOverride;
   http.Client get _http => clientOverride ?? _client;
