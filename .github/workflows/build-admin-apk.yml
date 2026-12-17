@@ -219,25 +219,28 @@ jobs:
           retention-days: 30
 
       - name: Attach to admin release
-        uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main'
-        with:
-          tag_name: admin-latest
-          name: 🔑 تراخيص المحاسب — أحدث إصدار موحّد (للمالك فقط)
-          body: |
-            ## ⚠️ تطبيق خاص بمالك النظام فقط — الموحّد لنظامي (المحاسب V2 + المحاسب بلاس)
-            ### 📱 للأندرويد:
-            - **الأجهزة الحديثة (64-بت):** حمّل **`license-admin.apk`** *(موقّعة V1+V2+V3 ومحاذية)*.
-            - **الأجهزة الاقتصادية (32-بت):** حمّل **`license-admin-armv7.apk`**.
-          files: |
-            build/release/license-admin.apk
-            build/release/license-admin-armv7.apk
-            build/release/admin_version.json
-          fail_on_unmatched_files: true
-          prerelease: false
-          make_latest: true
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          files=(build/release/license-admin.apk build/release/license-admin-armv7.apk build/release/admin_version.json)
+          uploaded=0
+          for attempt in 1 2 3; do
+            echo "محاولة رفع أصول الإدارة ${attempt}/3 إلى ${GITHUB_REPOSITORY}..."
+            if gh release upload admin-latest "${files[@]}" --clobber --repo "${GITHUB_REPOSITORY}"; then
+              echo "✔ تم رفع أصول تطبيق الإدارة بنجاح في المحاولة ${attempt}"
+              uploaded=1
+              break
+            fi
+            echo "⚠️ فشلت المحاولة ${attempt}، إعادة المحاولة بعد 15 ثانية..."
+            sleep 15
+          done
+          if [ "$uploaded" -ne 1 ]; then
+            echo "::error::تعذّر رفع أصول إصدار الإدارة بعد 3 محاولات"
+            exit 1
+          fi
 
       - name: Push admin APK + manifest to releases branch (Fastly mirror)
         if: github.ref == 'refs/heads/main'
