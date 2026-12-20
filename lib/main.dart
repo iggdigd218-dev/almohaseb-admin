@@ -7992,10 +7992,15 @@ class _FirebaseUsageCardState extends State<FirebaseUsageCard> {
   Future<void> _loadInitial() async {
     try {
       final cached = await _svc.loadCachedReport();
-      if (mounted) {
-        setState(() {
-          _report = cached;
-        });
+      if (!mounted) return;
+      setState(() {
+        _report = cached;
+      });
+      if ((cached == null || cached.measuredAtMs == 0) &&
+          Rtdb.instance.configured &&
+          !Rtdb.instance.isAdminTokenMissing &&
+          !_scanning) {
+        await _runHybridScan();
       }
     } catch (_) {}
   }

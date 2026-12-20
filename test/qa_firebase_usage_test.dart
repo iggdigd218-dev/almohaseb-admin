@@ -186,4 +186,64 @@ void main() {
     expect(find.text('المساحة المتبقية'), findsOneWidget);
     expect(find.text('فحص المساحة الآن'), findsOneWidget);
   });
+
+  testWidgets('USAGE-04 الفحص التلقائي عند فتح البطاقة لأول مرة بدون كاش', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final rtdb = Rtdb.instance;
+    rtdb.resetTransferStatsForTest();
+    await rtdb.load();
+    rtdb.clientOverride = MockClient((req) async {
+      if (req.url.host.contains('identitytoolkit') ||
+          req.url.host.contains('securetoken')) {
+        return _json({
+          'idToken': 'IDTOK-USAGE4',
+          'refreshToken': 'REF-USAGE4',
+          'expiresIn': '3600',
+          'localId': 'UID-USAGE4',
+        });
+      }
+      final path = req.url.path;
+      final isShallow = req.url.queryParameters['shallow'] == 'true';
+      if (path.endsWith('/system.json')) return _json({'v': 1});
+      if (path.endsWith('/trials.json')) return _json({});
+      if (path.endsWith('/workspaces/_registry/subscribers_summary.json')) return _json({});
+      if (path.endsWith('/workspaces/_registry/subscriptions_index.json')) {
+        return _json({'WS-AUTO': {'plan': 'yearly'}});
+      }
+      if (path.endsWith('/workspaces/_registry/device_index.json')) return _json({});
+      if (path.endsWith('/workspaces/_registry/license_hub.json') && isShallow) {
+        return _json({'WS-AUTO': true});
+      }
+      if (path.endsWith('/workspaces.json') && isShallow) {
+        return _json({'WS-AUTO': true});
+      }
+      if (path.endsWith('/workspaces/WS-AUTO.json') && isShallow) {
+        return _json({'meta': true, 'operations': true});
+      }
+      if (path.endsWith('/workspaces/WS-AUTO/meta.json')) {
+        return _json({'storeName': 'متجر الفحص التلقائي'});
+      }
+      if (path.endsWith('/workspaces/WS-AUTO/operations.json') && isShallow) {
+        return _json({'op1': true});
+      }
+      return _json('null');
+    });
+    rtdb.adminRefreshToken = 'MOCK-REFRESH-TOKEN';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            body: SingleChildScrollView(child: FirebaseUsageCard()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    rtdb.clientOverride = null;
+    rtdb.adminRefreshToken = '';
+    rtdb.resetTransferStatsForTest();
+    expect(find.text('متجر الفحص التلقائي'), findsOneWidget);
+    expect(find.text('تحديث قياس المساحة'), findsOneWidget);
+  });
 }
