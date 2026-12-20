@@ -506,6 +506,7 @@ class FirebaseUsageService {
       trialsBytes = utf8JsonBytes(trialsData);
     } catch (_) {}
 
+    final prioritizedWs = <String>{};
     for (final regPath in const [
       'workspaces/_registry/subscribers_summary',
       'workspaces/_registry/subscriptions_index',
@@ -514,6 +515,14 @@ class FirebaseUsageService {
       try {
         final d = await rtdb.getJson(regPath);
         registryBytes += utf8JsonBytes(d);
+        if (regPath == 'workspaces/_registry/subscriptions_index' && d is Map) {
+          for (final k in d.keys) {
+            final s = '$k'.trim();
+            if (s.isNotEmpty && !s.startsWith('_') && s != 'default') {
+              prioritizedWs.add(s);
+            }
+          }
+        }
       } catch (_) {}
     }
 
@@ -527,16 +536,25 @@ class FirebaseUsageService {
       }
     } catch (_) {}
 
-    // 2) قائمة مفاتيح المساحات عبر shallow فقط (~بضعة كيلوبايت)
+    // 2) قائمة مفاتيح المساحات عبر shallow فقط (~بضعة كيلوبايت) مع تقديم المنشآت النشطة
     final wsKeysMap =
         await rtdb.getJsonQuery('workspaces', const {'shallow': 'true'});
-    final wsIds = wsKeysMap is Map
-        ? wsKeysMap.keys
-            .map((k) => '$k')
-            .where((k) => !k.startsWith('_') && k != 'default')
-            .take(maxWorkspaces)
-            .toList()
-        : <String>[];
+    final orderedWs = <String>[];
+    final seenWs = <String>{};
+    if (wsKeysMap is Map) {
+      for (final k in prioritizedWs) {
+        if (wsKeysMap.containsKey(k) && seenWs.add(k)) {
+          orderedWs.add(k);
+        }
+      }
+      for (final rawKey in wsKeysMap.keys) {
+        final k = '$rawKey';
+        if (!k.startsWith('_') && k != 'default' && seenWs.add(k)) {
+          orderedWs.add(k);
+        }
+      }
+    }
+    final wsIds = orderedWs.take(maxWorkspaces).toList();
 
     // قراءة ملخص الأسماء المتاح من subscribers_summary لتجنب طلبات إضافية عند الإمكان
     final storeNames = <String, String>{};
@@ -637,7 +655,7 @@ class FirebaseUsageService {
       try {
         final meta = await rtdb.getJson('workspaces/$enc/meta');
         if (meta is Map) {
-          storeName = asStr(meta['name'] ?? meta['store_name']);
+          storeName = asStr(meta['name'] ?? meta['store_name'] ?? meta['storeName']);
         }
       } catch (_) {}
     }
