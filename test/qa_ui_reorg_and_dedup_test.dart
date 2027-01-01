@@ -8,6 +8,11 @@ void main() {
   testWidgets(
       'SystemControlScreen renders compact icon grid without duplicate AI form',
       (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     SharedPreferences.setMockInitialValues({});
     await Rtdb.instance.load();
 
