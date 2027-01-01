@@ -1,9 +1,9 @@
 {
-  "version": "1.8.20+70",
-  "sha256": "121264f0251579995b29f38c63ed2109ddda67431b644ca45794f6fa0a761f73",
+  "version": "1.9.0+71",
+  "sha256": "51ea5e62eeca897634fe1310862bdfc8b8f2e466bad1025270217f75a44068e2",
   "sha256Variants": {
-    "arm64": "121264f0251579995b29f38c63ed2109ddda67431b644ca45794f6fa0a761f73",
-    "armv7": "ef53641d4f519a0e3c3df73050fe3afed7888e9eccbd5868cf1b76b00435b8a9"
+    "arm64": "51ea5e62eeca897634fe1310862bdfc8b8f2e466bad1025270217f75a44068e2",
+    "armv7": "2256e2cdf45d699440ce5a68b007f31277a01e32c94cd0db63374d02c7467f9c"
   },
   "releaseUrl": "https://github.com/iggdigd218-dev/almohaseb-admin/releases/tag/admin-latest",
   "downloads": {
@@ -20,6 +20,6 @@
       "armv7": "https://github.com/iggdigd218-dev/almohaseb-admin/releases/download/admin-latest/license-admin-armv7.apk"
     }
   },
-  "publishedAt": "2027-01-01T04:12:58Z",
-  "notes": "v1.8.20+70:\n• اختصار نافذة الإعدادات الطويلة إلى قسمين مرتبين بأيقونات (قاعدة البيانات / الذكاء الاصطناعي).\n• إعادة تنظيم شاشة التحكم بالنظام إلى شبكة أيقونات مرتبة (3 أقسام × 3 أدوات) مع نوافذ مركّزة وحذف بطاقة الذكاء الاصطناعي والتحديث المكررتين."
+  "publishedAt": "2027-01-01T05:20:45Z",
+  "notes": "v1.9.0+71:\n• إزالة تضمين بيانات الدخول الإدارية من ملف APK واستبدالها بتسجيل دخول المالك + قائمة الأجهزة المصرح بها.\n• إضافة مبدّل ملفات قواعد البيانات الآمن بعزل كامل للجلسات والكاش والتحقق الصارم من رابط HTTPS."
 }
