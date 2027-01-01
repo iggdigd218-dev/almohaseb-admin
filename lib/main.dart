@@ -192,6 +192,11 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: () => showAdminCompactWorkspacesDialog(context),
           ),
           IconButton(
+            tooltip: 'الإشعارات وطلبات التفعيل والدعم',
+            icon: const Icon(Icons.notifications_outlined),
+            onPressed: () => setState(() => _tab = 3),
+          ),
+          IconButton(
             tooltip: 'تحديثات تطبيق التراخيص (v$adminFullVersion)',
             icon: Badge(
               isLabelVisible: hasUpdate,
@@ -208,21 +213,15 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           ),
           IconButton(
-            tooltip: 'إعدادات الاتصال بقاعدة البيانات',
+            tooltip: 'إعدادات النظام والاتصال',
             icon: const Icon(Icons.settings_outlined),
             onPressed: () async {
               await showDialog<void>(
-                  context: context, builder: (_) => const _ConfigDialog());
+                context: context,
+                builder: (_) => const _ConfigDialog(initialSection: 0),
+              );
               if (mounted) setState(() {});
             },
-          ),
-          IconButton(
-            tooltip: 'الإشعارات وطلبات التفعيل والدعم',
-            onPressed: () => setState(() => _tab = 3),
-            icon: const Text(
-              '🔔',
-              style: TextStyle(fontSize: 20, height: 1.0),
-            ),
           ),
         ],
       ),
@@ -358,14 +357,17 @@ class _HomeScreenState extends State<HomeScreen> {
 // ==================== إعدادات الاتصال ومفتاح الذكاء الاصطناعي ====================
 
 class _ConfigDialog extends StatefulWidget {
-  const _ConfigDialog();
+  /// 0 = قاعدة البيانات والمشرف، 1 = الذكاء الاصطناعي
+  final int initialSection;
+  const _ConfigDialog({this.initialSection = 0});
   @override
   State<_ConfigDialog> createState() => _ConfigDialogState();
 }
 
 class _ConfigDialogState extends State<_ConfigDialog> {
+  late int _section = widget.initialSection.clamp(0, 1);
   late final _url = TextEditingController(text: Rtdb.instance.baseUrl);
-  late final _adminToken = TextEditingController();
+  final _adminToken = TextEditingController();
   bool _obscureAdminToken = true;
   late final _aiBaseUrl =
       TextEditingController(text: DualPersonaAiEngine.instance.baseUrl);
@@ -399,257 +401,53 @@ class _ConfigDialogState extends State<_ConfigDialog> {
     adminRefreshTick.value++;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('⚙️ إعدادات النظام ومزود الذكاء الاصطناعي'),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildSectionChip({
+    required int index,
+    required IconData icon,
+    required String label,
+  }) {
+    final selected = _section == index;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => setState(() => _section = index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? const Color(0xFF0284C7).withValues(alpha: 0.12)
+                : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFF0284C7)
+                  : const Color(0xFFCBD5E1),
+              width: selected ? 1.4 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              TextField(
-                controller: _url,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
-                  labelText: 'رابط Firebase RTDB',
-                  hintText: kOfficialRtdbUrl,
-                  prefixIcon: Icon(Icons.cloud_outlined),
-                ),
+              Icon(
+                icon,
+                size: 17,
+                color: selected
+                    ? const Color(0xFF0284C7)
+                    : const Color(0xFF64748B),
               ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _adminToken,
-                textDirection: TextDirection.ltr,
-                obscureText: _obscureAdminToken,
-                autofillHints: const [AutofillHints.password],
-                decoration: InputDecoration(
-                  labelText: 'رمز مشرف قاعدة البيانات (اختياري)',
-                  hintText: 'AMf-… (التوكن الطويل) أو eyJ… (مؤقت)',
-                  helperText:
-                      'اتركه فارغًا للإبقاء على الرمز الحالي. اللصق يستبدل الرمز المحفوظ فورًا.',
-                  helperMaxLines: 2,
-                  prefixIcon: const Icon(Icons.key_outlined),
-                  suffixIcon: IconButton(
-                    tooltip: _obscureAdminToken ? 'إظهار' : 'إخفاء',
-                    onPressed: () =>
-                        setState(() => _obscureAdminToken = !_obscureAdminToken),
-                    icon: Icon(_obscureAdminToken
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _aiBaseUrl,
-                textDirection: TextDirection.ltr,
-                onChanged: (_) => _autoSaveAiField(),
-                decoration: InputDecoration(
-                  labelText: 'رابط الخدمة (Base URL / Endpoint)',
-                  hintText: kDefaultAiEndpoint,
-                  prefixIcon: const Icon(Icons.link_rounded,
-                      color: Color(0xFF0284C7)),
-                  suffixIcon: IconButton(
-                    tooltip: 'استعادة الرابط الافتراضي (OpenRouter)',
-                    icon: const Icon(Icons.restore_rounded, size: 18),
-                    onPressed: () {
-                      setState(() => _aiBaseUrl.text = kDefaultAiEndpoint);
-                      _autoSaveAiField();
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    avatar: const Icon(Icons.auto_awesome_rounded,
-                        size: 14, color: Color(0xFF0284C7)),
-                    label: const Text('Google Gemini',
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.w800)),
-                    onPressed: () {
-                      setState(() {
-                        _aiBaseUrl.text = kGeminiNativeBaseUrl;
-                        if (!_aiModel.text
-                            .trim()
-                            .toLowerCase()
-                            .startsWith('gemini-')) {
-                          _aiModel.text = 'gemini-2.5-flash';
-                        }
-                      });
-                      _autoSaveAiField();
-                    },
-                  ),
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: const Text('OpenRouter', style: TextStyle(fontSize: 11)),
-                    onPressed: () {
-                      setState(() {
-                        _aiBaseUrl.text =
-                            'https://openrouter.ai/api/v1/chat/completions';
-                        if (_aiModel.text.trim().isEmpty ||
-                            _aiModel.text.trim() == 'deepseek-chat') {
-                          _aiModel.text = 'deepseek/deepseek-chat';
-                        }
-                      });
-                      _autoSaveAiField();
-                    },
-                  ),
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: const Text('DeepSeek', style: TextStyle(fontSize: 11)),
-                    onPressed: () {
-                      setState(() {
-                        _aiBaseUrl.text =
-                            'https://api.deepseek.com/chat/completions';
-                        _aiModel.text = 'deepseek-chat';
-                      });
-                      _autoSaveAiField();
-                    },
-                  ),
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: const Text('OpenAI', style: TextStyle(fontSize: 11)),
-                    onPressed: () {
-                      setState(() {
-                        _aiBaseUrl.text =
-                            'https://api.openai.com/v1/chat/completions';
-                        _aiModel.text = 'gpt-4o-mini';
-                      });
-                      _autoSaveAiField();
-                    },
-                  ),
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: const Text('Groq', style: TextStyle(fontSize: 11)),
-                    onPressed: () {
-                      setState(() {
-                        _aiBaseUrl.text =
-                            'https://api.groq.com/openai/v1/chat/completions';
-                        _aiModel.text = 'llama-3.3-70b-versatile';
-                      });
-                      _autoSaveAiField();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _deepSeekKey,
-                obscureText: _obscureDeepSeekKey,
-                textDirection: TextDirection.ltr,
-                onChanged: (_) => _autoSaveAiField(),
-                decoration: InputDecoration(
-                  labelText: 'مفتاح الواجهة (API Key)',
-                  hintText: 'AIzaSy... (Gemini) أو sk-... / sk-or-...',
-                  helperText:
-                      'مفتاح Google Gemini API (AIza...) أو DeepSeek / OpenRouter — يُحفظ تلقائياً',
-                  prefixIcon: const Icon(Icons.vpn_key_rounded,
-                      color: Color(0xFF0284C7)),
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: _obscureDeepSeekKey
-                            ? 'إظهار المفتاح'
-                            : 'إخفاء المفتاح',
-                        icon: Icon(_obscureDeepSeekKey
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined),
-                        onPressed: () => setState(
-                            () => _obscureDeepSeekKey = !_obscureDeepSeekKey),
-                      ),
-                      IconButton(
-                        tooltip: 'لصق من الحافظة',
-                        icon: const Icon(Icons.content_paste_rounded),
-                        onPressed: () async {
-                          final clip =
-                              await Clipboard.getData(Clipboard.kTextPlain);
-                          final txt = (clip?.text ?? '').trim();
-                          if (txt.isNotEmpty) {
-                            setState(() => _deepSeekKey.text = txt);
-                            await _autoSaveAiField();
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _aiModel,
-                textDirection: TextDirection.ltr,
-                onChanged: (_) => _autoSaveAiField(),
-                decoration: const InputDecoration(
-                  labelText: 'اسم النموذج (Model ID)',
-                  hintText: 'gemini-2.5-flash أو gemini-3-flash-preview أو deepseek-chat',
-                  prefixIcon: Icon(Icons.smart_toy_outlined,
-                      color: Color(0xFF0284C7)),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                '✨ اختيار سريع من نماذج Google Gemini (جميع الإصدارات):',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF0369A1),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final gm in kGeminiAvailableModels)
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: _aiModel.text.trim() == gm['id'],
-                      label: Text(
-                        gm['label']!,
-                        style: const TextStyle(fontSize: 10.5),
-                      ),
-                      onSelected: (_) {
-                        setState(() {
-                          _aiModel.text = gm['id']!;
-                          if (_aiBaseUrl.text.trim().isEmpty ||
-                              _aiBaseUrl.text.trim() == kDefaultAiEndpoint ||
-                              _aiBaseUrl.text.trim() == kDeepSeekEndpoint) {
-                            _aiBaseUrl.text = kGeminiNativeBaseUrl;
-                          }
-                        });
-                        _autoSaveAiField();
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _aiSystemPrompt,
-                minLines: 3,
-                maxLines: 6,
-                onChanged: (_) => _autoSaveAiField(),
-                decoration: InputDecoration(
-                  labelText: 'موجه النظام (System Prompt)',
-                  hintText: 'اكتب التوجيهات الشخصية للرفيق الذكي...',
-                  prefixIcon: const Icon(Icons.psychology_alt_outlined,
-                      color: Color(0xFF0284C7)),
-                  suffixIcon: IconButton(
-                    tooltip: 'استعادة موجه النظام الافتراضي',
-                    icon: const Icon(Icons.restore_rounded, size: 18),
-                    onPressed: () {
-                      setState(
-                          () => _aiSystemPrompt.text = kOwnerSystemInstruction);
-                      _autoSaveAiField();
-                    },
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: selected
+                        ? const Color(0xFF0369A1)
+                        : const Color(0xFF334155),
                   ),
                 ),
               ),
@@ -657,10 +455,347 @@ class _ConfigDialogState extends State<_ConfigDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokenMissing = Rtdb.instance.isAdminTokenMissing;
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+      contentPadding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
+      title: const Row(
+        children: [
+          Icon(Icons.settings_rounded, color: Color(0xFF0284C7), size: 22),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'إعدادات النظام الموحدة',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _buildSectionChip(
+                    index: 0,
+                    icon: Icons.cloud_outlined,
+                    label: 'قاعدة البيانات',
+                  ),
+                  const SizedBox(width: 8),
+                  _buildSectionChip(
+                    index: 1,
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'الذكاء الاصطناعي',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (_section == 0) ...[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: tokenMissing
+                        ? const Color(0xFFFEF2F2)
+                        : const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: tokenMissing
+                          ? const Color(0xFFFECACA)
+                          : const Color(0xFFBBF7D0),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        tokenMissing
+                            ? Icons.warning_amber_rounded
+                            : Icons.verified_user_outlined,
+                        size: 18,
+                        color: tokenMissing
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF16A34A),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tokenMissing
+                              ? 'رمز المشرف غير مهيّأ — أدخل AMf- لتفعيل الصلاحيات.'
+                              : 'الاتصال بقاعدة البيانات مهيّأ وجاهز للعمل.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokenMissing
+                                ? const Color(0xFF991B1B)
+                                : const Color(0xFF166534),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _url,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'رابط Firebase RTDB',
+                    hintText: kOfficialRtdbUrl,
+                    prefixIcon: Icon(Icons.cloud_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _adminToken,
+                  textDirection: TextDirection.ltr,
+                  obscureText: _obscureAdminToken,
+                  autofillHints: const [AutofillHints.password],
+                  decoration: InputDecoration(
+                    labelText: 'رمز مشرف قاعدة البيانات (اختياري)',
+                    hintText: 'AMf-… (التوكن الطويل) أو eyJ… (مؤقت)',
+                    helperText:
+                        'اتركه فارغًا للإبقاء على الرمز الحالي. اللصق يستبدل الرمز المحفوظ فورًا.',
+                    helperMaxLines: 2,
+                    prefixIcon: const Icon(Icons.key_outlined),
+                    suffixIcon: IconButton(
+                      tooltip: _obscureAdminToken ? 'إظهار' : 'إخفاء',
+                      onPressed: () => setState(
+                          () => _obscureAdminToken = !_obscureAdminToken),
+                      icon: Icon(_obscureAdminToken
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined),
+                    ),
+                  ),
+                ),
+              ] else ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.auto_awesome_rounded,
+                          size: 14, color: Color(0xFF0284C7)),
+                      label: const Text('Google Gemini',
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800)),
+                      onPressed: () {
+                        setState(() {
+                          _aiBaseUrl.text = kGeminiNativeBaseUrl;
+                          if (!_aiModel.text
+                              .trim()
+                              .toLowerCase()
+                              .startsWith('gemini-')) {
+                            _aiModel.text = 'gemini-2.5-flash';
+                          }
+                        });
+                        _autoSaveAiField();
+                      },
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('OpenRouter',
+                          style: TextStyle(fontSize: 11)),
+                      onPressed: () {
+                        setState(() {
+                          _aiBaseUrl.text =
+                              'https://openrouter.ai/api/v1/chat/completions';
+                          if (_aiModel.text.trim().isEmpty ||
+                              _aiModel.text.trim() == 'deepseek-chat') {
+                            _aiModel.text = 'deepseek/deepseek-chat';
+                          }
+                        });
+                        _autoSaveAiField();
+                      },
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label:
+                          const Text('DeepSeek', style: TextStyle(fontSize: 11)),
+                      onPressed: () {
+                        setState(() {
+                          _aiBaseUrl.text =
+                              'https://api.deepseek.com/chat/completions';
+                          _aiModel.text = 'deepseek-chat';
+                        });
+                        _autoSaveAiField();
+                      },
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label:
+                          const Text('OpenAI', style: TextStyle(fontSize: 11)),
+                      onPressed: () {
+                        setState(() {
+                          _aiBaseUrl.text =
+                              'https://api.openai.com/v1/chat/completions';
+                          _aiModel.text = 'gpt-4o-mini';
+                        });
+                        _autoSaveAiField();
+                      },
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('Groq', style: TextStyle(fontSize: 11)),
+                      onPressed: () {
+                        setState(() {
+                          _aiBaseUrl.text =
+                              'https://api.groq.com/openai/v1/chat/completions';
+                          _aiModel.text = 'llama-3.3-70b-versatile';
+                        });
+                        _autoSaveAiField();
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _aiBaseUrl,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => _autoSaveAiField(),
+                  decoration: InputDecoration(
+                    labelText: 'رابط الخدمة (Base URL / Endpoint)',
+                    hintText: kDefaultAiEndpoint,
+                    prefixIcon: const Icon(Icons.link_rounded,
+                        color: Color(0xFF0284C7)),
+                    suffixIcon: IconButton(
+                      tooltip: 'استعادة الرابط الافتراضي (OpenRouter)',
+                      icon: const Icon(Icons.restore_rounded, size: 18),
+                      onPressed: () {
+                        setState(() => _aiBaseUrl.text = kDefaultAiEndpoint);
+                        _autoSaveAiField();
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _deepSeekKey,
+                  obscureText: _obscureDeepSeekKey,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => _autoSaveAiField(),
+                  decoration: InputDecoration(
+                    labelText: 'مفتاح الواجهة (API Key)',
+                    hintText: 'AIzaSy... (Gemini) أو sk-... / sk-or-...',
+                    prefixIcon: const Icon(Icons.vpn_key_rounded,
+                        color: Color(0xFF0284C7)),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: _obscureDeepSeekKey
+                              ? 'إظهار المفتاح'
+                              : 'إخفاء المفتاح',
+                          icon: Icon(_obscureDeepSeekKey
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined),
+                          onPressed: () => setState(
+                              () => _obscureDeepSeekKey = !_obscureDeepSeekKey),
+                        ),
+                        IconButton(
+                          tooltip: 'لصق من الحافظة',
+                          icon: const Icon(Icons.content_paste_rounded),
+                          onPressed: () async {
+                            final clip =
+                                await Clipboard.getData(Clipboard.kTextPlain);
+                            final txt = (clip?.text ?? '').trim();
+                            if (txt.isNotEmpty) {
+                              setState(() => _deepSeekKey.text = txt);
+                              await _autoSaveAiField();
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _aiModel,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => _autoSaveAiField(),
+                  decoration: const InputDecoration(
+                    labelText: 'اسم النموذج (Model ID)',
+                    hintText:
+                        'gemini-2.5-flash أو gemini-3-flash-preview أو deepseek-chat',
+                    prefixIcon: Icon(Icons.smart_toy_outlined,
+                        color: Color(0xFF0284C7)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final gm in kGeminiAvailableModels)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            selected: _aiModel.text.trim() == gm['id'],
+                            label: Text(
+                              gm['label']!,
+                              style: const TextStyle(fontSize: 10.5),
+                            ),
+                            onSelected: (_) {
+                              setState(() {
+                                _aiModel.text = gm['id']!;
+                                if (_aiBaseUrl.text.trim().isEmpty ||
+                                    _aiBaseUrl.text.trim() ==
+                                        kDefaultAiEndpoint ||
+                                    _aiBaseUrl.text.trim() ==
+                                        kDeepSeekEndpoint) {
+                                  _aiBaseUrl.text = kGeminiNativeBaseUrl;
+                                }
+                              });
+                              _autoSaveAiField();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _aiSystemPrompt,
+                  minLines: 2,
+                  maxLines: 4,
+                  onChanged: (_) => _autoSaveAiField(),
+                  decoration: InputDecoration(
+                    labelText: 'موجه النظام (System Prompt)',
+                    hintText: 'اكتب التوجيهات الشخصية للرفيق الذكي...',
+                    prefixIcon: const Icon(Icons.psychology_alt_outlined,
+                        color: Color(0xFF0284C7)),
+                    suffixIcon: IconButton(
+                      tooltip: 'استعادة موجه النظام الافتراضي',
+                      icon: const Icon(Icons.restore_rounded, size: 18),
+                      onPressed: () {
+                        setState(() =>
+                            _aiSystemPrompt.text = kOwnerSystemInstruction);
+                        _autoSaveAiField();
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إلغاء')),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
         FilledButton(
           onPressed: _busy
               ? null
@@ -670,7 +805,6 @@ class _ConfigDialogState extends State<_ConfigDialog> {
                   try {
                     final pastedToken = _adminToken.text.trim();
                     if (pastedToken.startsWith('AMf-')) {
-                      // توكن تحديث طويل: يحل محل الرمز المحفوظ ويجدد الجلسة فورًا
                       await Rtdb.instance.saveAdminRefreshToken(pastedToken);
                       await Rtdb.instance.save(_url.text);
                     } else {
@@ -3324,10 +3458,22 @@ class _SubscriberCardState extends State<SubscriberCard> {
                 ),
               ),
               const Divider(),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text(
+                  'الاشتراك والتحصيل',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0284C7)),
+                ),
+              ),
               ListTile(
-                leading: const Icon(Icons.inventory_2_outlined, color: Color(0xFF0284C7)),
+                leading: const Icon(Icons.inventory_2_outlined,
+                    color: Color(0xFF0284C7)),
                 title: const Text('تفعيل / ترقية عبر باقة'),
-                subtitle: const Text('اختيار باقة جاهزة وتعبئة المدة والأجهزة والمزايا تلقائياً'),
+                subtitle: const Text(
+                    'اختيار باقة جاهزة وتعبئة المدة والأجهزة والمزايا تلقائياً'),
                 onTap: () {
                   Navigator.pop(ctx);
                   showPackageActivationDialog(
@@ -3341,30 +3487,56 @@ class _SubscriberCardState extends State<SubscriberCard> {
                 },
               ),
               ListTile(
-                leading: Icon(
-                  entry.isFrozen ? Icons.lock_open_rounded : Icons.lock_person_rounded,
-                  color: entry.isFrozen ? Colors.green : Colors.red,
-                ),
-                title: Text(entry.isFrozen ? 'فك تجميد الحساب واستئناف الخدمة' : 'قفل وتعليق التطبيق فوراً (Kill Switch)'),
-                subtitle: Text(entry.isFrozen ? 'إلغاء شاشة القفل والسماح للمستخدم بالدخول' : 'إظهار شاشة قفل مانعة للنزاعات أو تأخر السداد'),
-                onTap: () async {
+                leading:
+                    const Icon(Icons.history_edu_rounded, color: Colors.brown),
+                title: const Text('سجل المدفوعات والتحصيل السابق'),
+                subtitle: const Text(
+                    'استعراض الفواتير والمبالغ المحصلة من هذه المنشأة'),
+                onTap: () {
                   Navigator.pop(ctx);
-                  try {
-                    await Rtdb.instance.toggleFreezeSubscriber(entry.workspaceId, !entry.isFrozen);
-                    onRefresh?.call();
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('$e'), backgroundColor: Colors.red),
-                      );
-                    }
-                  }
+                  _showBillingHistoryDialog(context);
+                },
+              ),
+              const Divider(height: 12),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text(
+                  'الوصول والأجهزة',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0D9488)),
+                ),
+              ),
+              ListTile(
+                leading:
+                    const Icon(Icons.key_rounded, color: Color(0xFF0284C7)),
+                title: const Text('توليد كود استرجاع كلمة المرور',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text(
+                    'كود تحقق آمن (6 أرقام) يُمكّن العميل من تعيين كلمة مروره بنفسه'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showGeneratePasswordResetCodeDialog(context);
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.link_off_rounded, color: Colors.orange),
+                leading:
+                    const Icon(Icons.devices_other_rounded, color: Colors.blue),
+                title: const Text('استعراض أجهزة المنشأة وطرد جهاز (Kick)'),
+                subtitle: const Text(
+                    'عرض قائمة الكاشيرات المتصلة وفك ارتباط جهاز مسروق/معطل'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showConnectedDevicesDialog(context);
+                },
+              ),
+              ListTile(
+                leading:
+                    const Icon(Icons.link_off_rounded, color: Colors.orange),
                 title: const Text('إلغاء الترخيص وفك ارتباط الجهاز (Unlink)'),
-                subtitle: const Text('مسح كود الجهاز لإتاحة تفعيله على هاتف جديد'),
+                subtitle: const Text(
+                    'مسح كود الجهاز لإتاحة تفعيله على هاتف جديد'),
                 onTap: () async {
                   Navigator.pop(ctx);
                   try {
@@ -3380,34 +3552,52 @@ class _SubscriberCardState extends State<SubscriberCard> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.toggle_on_outlined, color: Colors.teal),
+                leading:
+                    const Icon(Icons.toggle_on_outlined, color: Colors.teal),
                 title: const Text('إدارة الميزات والصلاحيات (Feature Flags)'),
-                subtitle: const Text('تفعيل/تعطيل المزامنة، النسخ، وسقوف الأجهزة'),
+                subtitle: const Text(
+                    'تفعيل/تعطيل المزامنة، النسخ، وسقوف الأجهزة'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showFeatureFlagsDialog(context);
                 },
               ),
+              const Divider(height: 12),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text(
+                  'الدعم والعمليات عن بُعد',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF7C3AED)),
+                ),
+              ),
               ListTile(
-                leading: const Icon(Icons.devices_other_rounded, color: Colors.blue),
-                title: const Text('استعراض أجهزة المنشأة وطرد جهاز (Kick)'),
-                subtitle: const Text('عرض قائمة الكاشيرات المتصلة وفك ارتباط جهاز مسروق/معطل'),
+                leading: const Icon(Icons.add_alert_outlined,
+                    color: Colors.deepPurple),
+                title: const Text('إرسال إشعار وتنبيه مباشر للعميل'),
+                subtitle: const Text(
+                    'إشعار مخصص يظهر في شريط إشعارات العميل والتطبيق'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _showConnectedDevicesDialog(context);
+                  _showDirectAlertModal(context);
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.cloud_upload_outlined, color: Colors.indigo),
+                leading: const Icon(Icons.cloud_upload_outlined,
+                    color: Colors.indigo),
                 title: const Text('أمر النسخ الفوري عن بعد (Remote Backup)'),
-                subtitle: const Text('إرسال إشارة للتطبيق لأخذ نسخة سحابية في الخلفية فوراً'),
+                subtitle: const Text(
+                    'إرسال إشارة للتطبيق لأخذ نسخة سحابية في الخلفية فوراً'),
                 onTap: () async {
                   Navigator.pop(ctx);
                   try {
                     await Rtdb.instance.requestInstantBackup(entry.workspaceId);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('تم إرسال إشارة النسخ الفوري للجهاز ✓')),
+                        const SnackBar(
+                            content: Text('تم إرسال إشارة النسخ الفوري للجهاز ✓')),
                       );
                     }
                   } catch (e) {
@@ -3419,39 +3609,44 @@ class _SubscriberCardState extends State<SubscriberCard> {
                   }
                 },
               ),
+              const Divider(height: 12),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text(
+                  'إجراءات حساسة',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFFDC2626)),
+                ),
+              ),
               ListTile(
-                leading: const Icon(Icons.add_alert_outlined, color: Colors.deepPurple),
-                title: const Text('إرسال إشعار وتنبيه مباشر للعميل'),
-                subtitle: const Text('إشعار مخصص يظهر في شريط إشعارات العميل والتطبيق'),
+                leading: Icon(
+                  entry.isFrozen
+                      ? Icons.lock_open_rounded
+                      : Icons.lock_person_rounded,
+                  color: entry.isFrozen ? Colors.green : Colors.red,
+                ),
+                title: Text(entry.isFrozen
+                    ? 'فك تجميد الحساب واستئناف الخدمة'
+                    : 'قفل وتعليق التطبيق فوراً (Kill Switch)'),
+                subtitle: Text(entry.isFrozen
+                    ? 'إلغاء شاشة القفل والسماح للمستخدم بالدخول'
+                    : 'إظهار شاشة قفل مانعة للنزاعات أو تأخر السداد'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _showDirectAlertModal(context);
+                  _toggleFreeze(context);
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.history_edu_rounded, color: Colors.brown),
-                title: const Text('سجل المدفوعات والتحصيل السابق'),
-                subtitle: const Text('استعراض الفواتير والمبالغ المحصلة من هذه المنشأة'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showBillingHistoryDialog(context);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.key_rounded, color: Color(0xFF0284C7)),
-                title: const Text('توليد كود استرجاع كلمة المرور',
-                    style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('توليد كود تحقق آمن (6 أرقام) يُمكّن العميل من تعيين كلمة مروره بنفسه دون كشفها'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showGeneratePasswordResetCodeDialog(context);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.delete_forever_rounded, color: Colors.red),
-                title: const Text('حذف المساحة نهائياً من السحابة (Purge Workspace)',
-                    style: TextStyle(color: Colors.red, fontWeight: FontWeight.w800)),
-                subtitle: const Text('حذف عقدة /workspaces بالكامل من فايربيس مع تأكيد أمني'),
+                leading: const Icon(Icons.delete_forever_rounded,
+                    color: Colors.red),
+                title: const Text(
+                    'حذف المساحة نهائياً من السحابة (Purge Workspace)',
+                    style: TextStyle(
+                        color: Colors.red, fontWeight: FontWeight.w800)),
+                subtitle: const Text(
+                    'حذف عقدة /workspaces بالكامل من فايربيس مع تأكيد أمني'),
                 onTap: () {
                   Navigator.pop(ctx);
                   _confirmAndPurgeWorkspace(context);
@@ -5708,7 +5903,7 @@ class _OwnerCompanionScreenState extends State<OwnerCompanionScreen> {
   Future<void> _openSettingsDialog() async {
     await showDialog<void>(
       context: context,
-      builder: (_) => const _ConfigDialog(),
+      builder: (_) => const _ConfigDialog(initialSection: 1),
     );
     if (mounted) setState(() {});
   }
@@ -6439,28 +6634,12 @@ class SystemControlScreen extends StatefulWidget {
 }
 
 class _SystemControlScreenState extends State<SystemControlScreen> {
-  final _bcastTitle = TextEditingController();
-  final _bcastBody = TextEditingController();
-  final _schedTitleCtrl = TextEditingController();
-  final _schedBodyCtrl = TextEditingController();
-  TimeOfDay _schedTime = const TimeOfDay(hour: 8, minute: 0);
   List<Map<String, dynamic>> _scheduledRules = [];
-  final _maintMsg = TextEditingController();
-  final _minBuildCtrl = TextEditingController(text: '162');
-  final _minVerCtrl = TextEditingController(text: '3.81.0');
-  late final _aiBaseUrlCtrl =
-      TextEditingController(text: DualPersonaAiEngine.instance.baseUrl);
-  late final _deepSeekKeyCtrl =
-      TextEditingController(text: DualPersonaAiEngine.instance.apiKey);
-  late final _aiModelCtrl =
-      TextEditingController(text: DualPersonaAiEngine.instance.modelId);
-  late final _aiSystemPromptCtrl =
-      TextEditingController(text: DualPersonaAiEngine.instance.systemPrompt);
-  bool _obscureDeepSeekKey = true;
-
   bool _maintActive = false;
+  String _maintMessage = '';
+  int _minBuild = 162;
+  String _minVer = '3.81.0';
   int _retentionDays = 7;
-  bool _busy = false;
 
   @override
   void initState() {
@@ -6472,29 +6651,11 @@ class _SystemControlScreenState extends State<SystemControlScreen> {
   @override
   void dispose() {
     adminRefreshTick.removeListener(_onTick);
-    _bcastTitle.dispose();
-    _bcastBody.dispose();
-    _schedTitleCtrl.dispose();
-    _schedBodyCtrl.dispose();
-    _maintMsg.dispose();
-    _minBuildCtrl.dispose();
-    _minVerCtrl.dispose();
-    _aiBaseUrlCtrl.dispose();
-    _deepSeekKeyCtrl.dispose();
-    _aiModelCtrl.dispose();
-    _aiSystemPromptCtrl.dispose();
     super.dispose();
   }
 
   void _onTick() {
-    if (mounted) {
-      setState(() {
-        _aiBaseUrlCtrl.text = DualPersonaAiEngine.instance.baseUrl;
-        _deepSeekKeyCtrl.text = DualPersonaAiEngine.instance.apiKey;
-        _aiModelCtrl.text = DualPersonaAiEngine.instance.modelId;
-        _aiSystemPromptCtrl.text = DualPersonaAiEngine.instance.systemPrompt;
-      });
-    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _loadSystemSettings() async {
@@ -6503,7 +6664,7 @@ class _SystemControlScreenState extends State<SystemControlScreen> {
       if (maint != null && mounted) {
         setState(() {
           _maintActive = maint['is_active'] == true;
-          _maintMsg.text = '${maint['message'] ?? ''}';
+          _maintMessage = '${maint['message'] ?? ''}';
         });
       }
     } catch (_) {}
@@ -6512,8 +6673,9 @@ class _SystemControlScreenState extends State<SystemControlScreen> {
       final policy = await Rtdb.instance.getForceUpdatePolicy();
       if (policy != null && mounted) {
         setState(() {
-          _minBuildCtrl.text = '${policy['min_build'] ?? '162'}';
-          _minVerCtrl.text = '${policy['min_version'] ?? '3.81.0'}';
+          _minBuild =
+              int.tryParse('${policy['min_build'] ?? '162'}') ?? 162;
+          _minVer = '${policy['min_version'] ?? '3.81.0'}';
         });
       }
     } catch (_) {}
@@ -6541,688 +6703,789 @@ class _SystemControlScreenState extends State<SystemControlScreen> {
     return '$hStr:$mStr $period';
   }
 
+  Widget _buildSectionTitle(String title, IconData icon) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: const Color(0xFF475569)),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF334155),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControlTile({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    bool highlight = false,
+  }) {
+    return Material(
+      color: highlight ? color.withValues(alpha: 0.08) : Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: highlight
+                  ? color.withValues(alpha: 0.45)
+                  : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: color, size: 21),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: highlight ? color : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openBroadcastDialog() async {
+    final titleCtrl = TextEditingController();
+    final bodyCtrl = TextEditingController();
+    var saving = false;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.campaign_rounded, color: Color(0xFF7C3AED)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'تنبيه جماعي شامل',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(labelText: 'عنوان التنبيه'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: bodyCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                        labelText: 'نص التنبيه لكافة العملاء'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton.icon(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final t = titleCtrl.text.trim();
+                        final b = bodyCtrl.text.trim();
+                        if (t.isEmpty || b.isEmpty) return;
+                        setS(() => saving = true);
+                        try {
+                          await Rtdb.instance
+                              .sendBroadcastNotification(title: t, body: b);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'تم بث التنبيه لجميع العملاء بنجاح ✓')),
+                            );
+                          }
+                        } finally {
+                          if (ctx.mounted) setS(() => saving = false);
+                        }
+                      },
+                icon: const Icon(Icons.send_rounded, size: 16),
+                label: const Text('بث الآن'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      titleCtrl.dispose();
+      bodyCtrl.dispose();
+    }
+  }
+
+  Future<void> _openScheduledDialog() async {
+    final titleCtrl = TextEditingController();
+    final bodyCtrl = TextEditingController();
+    var pickedTime = const TimeOfDay(hour: 8, minute: 0);
+    var saving = false;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.schedule_send_rounded, color: Color(0xFF0D9488)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'الإشعارات التلقائية المجدولة',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.wb_sunny_outlined,
+                              size: 15, color: Color(0xFFD97706)),
+                          label: const Text('قالب صباحي (08:00 ص)',
+                              style: TextStyle(fontSize: 11)),
+                          onPressed: () => setS(() {
+                            pickedTime = const TimeOfDay(hour: 8, minute: 0);
+                            if (titleCtrl.text.trim().isEmpty) {
+                              titleCtrl.text = 'صباح الخير';
+                            }
+                            if (bodyCtrl.text.trim().isEmpty) {
+                              bodyCtrl.text =
+                                  'نتمنى لكم يوماً موفقاً مليئاً بالبركة والمبيعات الطيبة.';
+                            }
+                          }),
+                        ),
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: const Icon(Icons.nights_stay_outlined,
+                              size: 15, color: Color(0xFF4F46E5)),
+                          label: const Text('قالب مسائي (08:00 م)',
+                              style: TextStyle(fontSize: 11)),
+                          onPressed: () => setS(() {
+                            pickedTime = const TimeOfDay(hour: 20, minute: 0);
+                            if (titleCtrl.text.trim().isEmpty) {
+                              titleCtrl.text = 'مساء الخير';
+                            }
+                            if (bodyCtrl.text.trim().isEmpty) {
+                              bodyCtrl.text =
+                                  'نتمنى لكم أمسية هادئة وحسابات مضبوطة. لا تنسَ أخذ نسخة احتياطية.';
+                            }
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'عنوان الإشعار التلقائي',
+                        prefixIcon: Icon(Icons.title_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: bodyCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'نص الإشعار التلقائي',
+                        prefixIcon: Icon(Icons.short_text_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final picked = await showTimePicker(
+                                context: ctx,
+                                initialTime: pickedTime,
+                              );
+                              if (picked != null && ctx.mounted) {
+                                setS(() => pickedTime = picked);
+                              }
+                            },
+                            icon: const Icon(Icons.access_time_filled_rounded,
+                                size: 17),
+                            label: Text(
+                              _formatTimeAr(pickedTime.hour, pickedTime.minute),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0D9488),
+                            ),
+                            onPressed: saving
+                                ? null
+                                : () async {
+                                    final t = titleCtrl.text.trim();
+                                    final b = bodyCtrl.text.trim();
+                                    if (t.isEmpty || b.isEmpty) return;
+                                    setS(() => saving = true);
+                                    try {
+                                      await Rtdb.instance
+                                          .saveScheduledNotification(
+                                        title: t,
+                                        body: b,
+                                        hour: pickedTime.hour,
+                                        minute: pickedTime.minute,
+                                        enabled: true,
+                                      );
+                                      titleCtrl.clear();
+                                      bodyCtrl.clear();
+                                      await _reloadScheduledRules();
+                                    } finally {
+                                      if (ctx.mounted) setS(() => saving = false);
+                                    }
+                                  },
+                            icon: const Icon(Icons.add_alarm_rounded, size: 17),
+                            label: const Text('إضافة'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_scheduledRules.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      const Divider(height: 1),
+                      const SizedBox(height: 8),
+                      for (final r in _scheduledRules)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDFA),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF99F6E4)),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0D9488),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  _formatTimeAr(
+                                    (r['hour'] as num?)?.toInt() ?? 8,
+                                    (r['minute'] as num?)?.toInt() ?? 0,
+                                  ),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${r['title'] ?? ''}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${r['body'] ?? ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: r['enabled'] != false,
+                                onChanged: (val) async {
+                                  await Rtdb.instance.saveScheduledNotification(
+                                    id: '${r['id']}',
+                                    title: '${r['title'] ?? ''}',
+                                    body: '${r['body'] ?? ''}',
+                                    hour: (r['hour'] as num?)?.toInt() ?? 8,
+                                    minute: (r['minute'] as num?)?.toInt() ?? 0,
+                                    enabled: val,
+                                  );
+                                  await _reloadScheduledRules();
+                                  if (ctx.mounted) setS(() {});
+                                },
+                              ),
+                              IconButton(
+                                tooltip: 'تعديل',
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.edit_outlined,
+                                    size: 18, color: Color(0xFF0284C7)),
+                                onPressed: () => setS(() {
+                                  titleCtrl.text = '${r['title'] ?? ''}';
+                                  bodyCtrl.text = '${r['body'] ?? ''}';
+                                  pickedTime = TimeOfDay(
+                                    hour: (r['hour'] as num?)?.toInt() ?? 8,
+                                    minute: (r['minute'] as num?)?.toInt() ?? 0,
+                                  );
+                                }),
+                              ),
+                              IconButton(
+                                tooltip: 'حذف الجدولة',
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    size: 18, color: Colors.redAccent),
+                                onPressed: () async {
+                                  await Rtdb.instance
+                                      .deleteScheduledNotification('${r['id']}');
+                                  await _reloadScheduledRules();
+                                  if (ctx.mounted) setS(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      titleCtrl.dispose();
+      bodyCtrl.dispose();
+    }
+  }
+
+  Future<void> _openMaintenanceDialog() async {
+    var active = _maintActive;
+    final msgCtrl = TextEditingController(text: _maintMessage);
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.engineering_rounded, color: Colors.orange),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'وضع الصيانة السحابي',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('تفعيل وضع الصيانة'),
+                    subtitle: const Text(
+                        'تعطيل المزامنة مؤقتاً للجميع أثناء ترقية الخوادم'),
+                    value: active,
+                    onChanged: (v) => setS(() => active = v),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: msgCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                        labelText: 'رسالة الصيانة التوضيحية'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final msg = msgCtrl.text.trim();
+                  await Rtdb.instance
+                      .setMaintenanceMode(active: active, message: msg);
+                  if (mounted) {
+                    setState(() {
+                      _maintActive = active;
+                      _maintMessage = msg;
+                    });
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text('تم تحديث وضع الصيانة بالسحابة ✓')),
+                    );
+                  }
+                },
+                child: const Text('حفظ'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      msgCtrl.dispose();
+    }
+  }
+
+  Future<void> _openForceUpdateDialog() async {
+    final buildCtrl = TextEditingController(text: '$_minBuild');
+    final verCtrl = TextEditingController(text: _minVer);
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.system_update_alt_rounded, color: Colors.blue),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'فرض التحديث الإجباري',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: buildCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                        labelText: 'الحد الأدنى للبناء (Build)'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: verCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'رقم الإصدار (Version)'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final b = int.tryParse(buildCtrl.text.trim()) ?? _minBuild;
+                final v = verCtrl.text.trim();
+                await Rtdb.instance.setForceUpdateMinVersion(b, v);
+                if (mounted) {
+                  setState(() {
+                    _minBuild = b;
+                    _minVer = v;
+                  });
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('تم تطبيق سياسة التحديث الإجباري ✓')),
+                  );
+                }
+              },
+              child: const Text('حفظ السياسة'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      buildCtrl.dispose();
+      verCtrl.dispose();
+    }
+  }
+
+  Future<void> _openRetentionDialog() async {
+    var days = _retentionDays;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.auto_delete_rounded, color: Colors.red),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'فترة بقاء الرسائل والتنظيف',
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: DropdownButtonFormField<int>(
+              value: days,
+              decoration:
+                  const InputDecoration(labelText: 'مهلة صلاحية وبقاء الرسائل'),
+              items: const [
+                DropdownMenuItem(value: 3, child: Text('3 أيام')),
+                DropdownMenuItem(value: 7, child: Text('أسبوع واحد (7 أيام)')),
+                DropdownMenuItem(value: 30, child: Text('شهر واحد (30 يوماً)')),
+              ],
+              onChanged: (v) => setS(() => days = v ?? 7),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final count =
+                    await Rtdb.instance.purgeOldGroupChatMessages(days);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                        content: Text(
+                            'تم تنظيف $count عملية ورسالة قديمة من السحابة ✓')),
+                  );
+                }
+              },
+              child: const Text('تنظيف فوري',
+                  style: TextStyle(color: Colors.red)),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await Rtdb.instance.setGroupChatRetentionDays(days);
+                if (mounted) setState(() => _retentionDays = days);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم حفظ فترة البقاء ✓')),
+                  );
+                }
+              },
+              child: const Text('حفظ السياسة'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final hasAiKey = DualPersonaAiEngine.instance.apiKey.trim().isNotEmpty;
+    final tokenMissing = Rtdb.instance.isAdminTokenMissing;
+    final activeRulesCount =
+        _scheduledRules.where((r) => r['enabled'] != false).length;
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        const AdminSelfUpdateCard(),
-        const SizedBox(height: 10),
         const FirebaseUsageCard(),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.psychology_alt_rounded, color: Color(0xFF0284C7)),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '🤖 إعدادات Google Gemini API ومزود الذكاء الاصطناعي الشامل',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'يدعم Google Gemini (بجميع النماذج المباشرة والتوافقية)، OpenRouter, OpenAI, DeepSeek, Groq.. يُحفظ تلقائياً.',
-                  style: TextStyle(fontSize: 11.5, color: Colors.black54),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      avatar: const Icon(Icons.auto_awesome_rounded,
-                          size: 14, color: Color(0xFF0284C7)),
-                      label: const Text('Google Gemini',
-                          style: TextStyle(
-                              fontSize: 11, fontWeight: FontWeight.w800)),
-                      onPressed: () {
-                        setState(() {
-                          _aiBaseUrlCtrl.text = kGeminiNativeBaseUrl;
-                          if (!_aiModelCtrl.text
-                              .trim()
-                              .toLowerCase()
-                              .startsWith('gemini-')) {
-                            _aiModelCtrl.text = 'gemini-2.5-flash';
-                          }
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: const Text('OpenRouter',
-                          style: TextStyle(fontSize: 11)),
-                      onPressed: () {
-                        setState(() {
-                          _aiBaseUrlCtrl.text = kDefaultAiEndpoint;
-                          _aiModelCtrl.text = 'deepseek/deepseek-chat';
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: const Text('DeepSeek',
-                          style: TextStyle(fontSize: 11)),
-                      onPressed: () {
-                        setState(() {
-                          _aiBaseUrlCtrl.text = kDeepSeekEndpoint;
-                          _aiModelCtrl.text = 'deepseek-chat';
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label:
-                          const Text('OpenAI', style: TextStyle(fontSize: 11)),
-                      onPressed: () {
-                        setState(() {
-                          _aiBaseUrlCtrl.text =
-                              'https://api.openai.com/v1/chat/completions';
-                          _aiModelCtrl.text = 'gpt-4o-mini';
-                        });
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _aiBaseUrlCtrl,
-                  textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
-                    labelText: 'رابط الخدمة (Base URL / Endpoint)',
-                    hintText: kGeminiNativeBaseUrl,
-                    prefixIcon: Icon(Icons.link_rounded),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _deepSeekKeyCtrl,
-                  obscureText: _obscureDeepSeekKey,
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(
-                    labelText: 'مفتاح الواجهة (Gemini API Key / OpenRouter / OpenAI)',
-                    hintText: 'AIzaSy... أو sk-... أو sk-or-...',
-                    prefixIcon: const Icon(Icons.vpn_key_outlined),
-                    suffixIcon: IconButton(
-                      icon: Icon(_obscureDeepSeekKey
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined),
-                      onPressed: () => setState(
-                          () => _obscureDeepSeekKey = !_obscureDeepSeekKey),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _aiModelCtrl,
-                  textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
-                    labelText: 'اسم النموذج (Model ID)',
-                    hintText: 'gemini-2.5-flash أو gemini-3-flash-preview أو deepseek/deepseek-chat',
-                    prefixIcon: Icon(Icons.smart_toy_outlined),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  '✨ اختيار سريع من جميع نماذج Google Gemini:',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0369A1),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final gm in kGeminiAvailableModels)
-                      ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: _aiModelCtrl.text.trim() == gm['id'],
-                        label: Text(
-                          gm['label']!,
-                          style: const TextStyle(fontSize: 10.5),
-                        ),
-                        onSelected: (_) {
-                          setState(() {
-                            _aiModelCtrl.text = gm['id']!;
-                            if (_aiBaseUrlCtrl.text.trim().isEmpty ||
-                                _aiBaseUrlCtrl.text.trim() ==
-                                    kDefaultAiEndpoint ||
-                                _aiBaseUrlCtrl.text.trim() ==
-                                    kDeepSeekEndpoint) {
-                              _aiBaseUrlCtrl.text = kGeminiNativeBaseUrl;
-                            }
-                          });
-                        },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _aiSystemPromptCtrl,
-                  minLines: 2,
-                  maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'موجه النظام (System Prompt)',
-                    prefixIcon: Icon(Icons.psychology_alt_outlined),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: () async {
-                    await Rtdb.instance.saveAiSettings(
-                      baseUrl: _aiBaseUrlCtrl.text.trim(),
-                      apiKey: _deepSeekKeyCtrl.text.trim(),
-                      modelId: _aiModelCtrl.text.trim(),
-                      systemPrompt: _aiSystemPromptCtrl.text.trim(),
-                    );
-                    adminRefreshTick.value++;
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                              'تم حفظ إعدادات مزود الذكاء الاصطناعي والنموذج محلياً بنجاح ✓'),
-                        ),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.save_outlined, size: 16),
-                  label: const Text('حفظ إعدادات الذكاء الاصطناعي'),
-                ),
-              ],
+        _buildSectionTitle('الإعدادات والاتصال', Icons.tune_rounded),
+        GridView.count(
+          crossAxisCount: MediaQuery.of(context).size.width >= 700 ? 3 : 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 1.45,
+          children: [
+            _buildControlTile(
+              icon: Icons.auto_awesome_rounded,
+              color: const Color(0xFF0284C7),
+              title: 'الذكاء الاصطناعي',
+              subtitle: hasAiKey
+                  ? DualPersonaAiEngine.instance.modelId
+                  : 'غير مهيّأ — أدخل المفتاح',
+              highlight: !hasAiKey,
+              onTap: () async {
+                await showDialog<void>(
+                  context: context,
+                  builder: (_) => const _ConfigDialog(initialSection: 1),
+                );
+                if (mounted) setState(() {});
+              },
             ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.campaign_rounded, color: Color(0xFF7C3AED)),
-                    SizedBox(width: 8),
-                    Text('📢 إرسال تنبيه جماعي شامل (Broadcast Alert)',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _bcastTitle,
-                  decoration: const InputDecoration(labelText: 'عنوان التنبيه'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _bcastBody,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'نص التنبيه لكافة العملاء'),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          final t = _bcastTitle.text.trim();
-                          final b = _bcastBody.text.trim();
-                          if (t.isEmpty || b.isEmpty) return;
-                          setState(() => _busy = true);
-                          await Rtdb.instance.sendBroadcastNotification(title: t, body: b);
-                          _bcastTitle.clear();
-                          _bcastBody.clear();
-                          setState(() => _busy = false);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('تم بث التنبيه لجميع العملاء بنجاح ✓')),
-                            );
-                          }
-                        },
-                  icon: const Icon(Icons.send_rounded, size: 16),
-                  label: const Text('بث التنبيه لجميع الأجهزة'),
-                ),
-              ],
+            _buildControlTile(
+              icon: Icons.cloud_outlined,
+              color: tokenMissing
+                  ? const Color(0xFFDC2626)
+                  : const Color(0xFF16A34A),
+              title: 'قاعدة البيانات',
+              subtitle: tokenMissing ? 'رمز المشرف مفقود' : 'متصل وجاهز',
+              highlight: tokenMissing,
+              onTap: () async {
+                await showDialog<void>(
+                  context: context,
+                  builder: (_) => const _ConfigDialog(initialSection: 0),
+                );
+                if (mounted) setState(() {});
+              },
             ),
-          ),
-        ),
-
-        const SizedBox(height: 10),
-
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.schedule_send_rounded, color: Color(0xFF0D9488)),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '⏰ الإشعارات التلقائية المجدولة حسب الوقت ونص الإشعار',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'تُرسل وتنبثق تلقائياً لدى جميع المستخدمين في الوقت المحدد يومياً بنافذة منبثقة أنيقة.',
-                  style: TextStyle(fontSize: 11.5, color: Colors.black54),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      avatar: const Icon(Icons.wb_sunny_outlined,
-                          size: 15, color: Color(0xFFD97706)),
-                      label: const Text('قالب صباحي (08:00 ص)',
-                          style: TextStyle(fontSize: 11)),
-                      onPressed: () {
-                        setState(() {
-                          _schedTime = const TimeOfDay(hour: 8, minute: 0);
-                          if (_schedTitleCtrl.text.trim().isEmpty) {
-                            _schedTitleCtrl.text = 'صباح الخير';
-                          }
-                          if (_schedBodyCtrl.text.trim().isEmpty) {
-                            _schedBodyCtrl.text =
-                                'نتمنى لكم يوماً موفقاً مليئاً بالبركة والمبيعات الطيبة.';
-                          }
-                        });
-                      },
-                    ),
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      avatar: const Icon(Icons.nights_stay_outlined,
-                          size: 15, color: Color(0xFF4F46E5)),
-                      label: const Text('قالب مسائي (08:00 م)',
-                          style: TextStyle(fontSize: 11)),
-                      onPressed: () {
-                        setState(() {
-                          _schedTime = const TimeOfDay(hour: 20, minute: 0);
-                          if (_schedTitleCtrl.text.trim().isEmpty) {
-                            _schedTitleCtrl.text = 'مساء الخير';
-                          }
-                          if (_schedBodyCtrl.text.trim().isEmpty) {
-                            _schedBodyCtrl.text =
-                                'نتمنى لكم أمسية هادئة وحسابات مضبوطة. لا تنسَ أخذ نسخة احتياطية.';
-                          }
-                        });
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _schedTitleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'عنوان الإشعار التلقائي',
-                    prefixIcon: Icon(Icons.title_rounded),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _schedBodyCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'نص الإشعار التلقائي',
-                    prefixIcon: Icon(Icons.short_text_rounded),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final picked = await showTimePicker(
-                            context: context,
-                            initialTime: _schedTime,
-                          );
-                          if (picked != null && mounted) {
-                            setState(() => _schedTime = picked);
-                          }
-                        },
-                        icon: const Icon(Icons.access_time_filled_rounded,
-                            size: 18),
-                        label: Text(
-                          'وقت الإشعار: ${_formatTimeAr(_schedTime.hour, _schedTime.minute)}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF0D9488),
-                        ),
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                final t = _schedTitleCtrl.text.trim();
-                                final b = _schedBodyCtrl.text.trim();
-                                if (t.isEmpty || b.isEmpty) return;
-                                setState(() => _busy = true);
-                                await Rtdb.instance.saveScheduledNotification(
-                                  title: t,
-                                  body: b,
-                                  hour: _schedTime.hour,
-                                  minute: _schedTime.minute,
-                                  enabled: true,
-                                );
-                                _schedTitleCtrl.clear();
-                                _schedBodyCtrl.clear();
-                                await _reloadScheduledRules();
-                                if (mounted) setState(() => _busy = false);
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                          'تم حفظ وجدولة الإشعار التلقائي بنجاح ✓'),
-                                    ),
-                                  );
-                                }
-                              },
-                        icon: const Icon(Icons.add_alarm_rounded, size: 17),
-                        label: const Text('إضافة الجدولة'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_scheduledRules.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  const Divider(height: 1),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'الإشعارات المجدولة النشطة:',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F766E),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final r in _scheduledRules)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0FDFA),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF99F6E4)),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0D9488),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              _formatTimeAr(
-                                (r['hour'] as num?)?.toInt() ?? 8,
-                                (r['minute'] as num?)?.toInt() ?? 0,
-                              ),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${r['title'] ?? ''}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                Text(
-                                  '${r['body'] ?? ''}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Colors.black87,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Switch(
-                            value: r['enabled'] != false,
-                            onChanged: (val) async {
-                              await Rtdb.instance.saveScheduledNotification(
-                                id: '${r['id']}',
-                                title: '${r['title'] ?? ''}',
-                                body: '${r['body'] ?? ''}',
-                                hour: (r['hour'] as num?)?.toInt() ?? 8,
-                                minute: (r['minute'] as num?)?.toInt() ?? 0,
-                                enabled: val,
-                              );
-                              await _reloadScheduledRules();
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'تعديل',
-                            icon: const Icon(Icons.edit_outlined,
-                                size: 19, color: Color(0xFF0284C7)),
-                            onPressed: () {
-                              setState(() {
-                                _schedTitleCtrl.text = '${r['title'] ?? ''}';
-                                _schedBodyCtrl.text = '${r['body'] ?? ''}';
-                                _schedTime = TimeOfDay(
-                                  hour: (r['hour'] as num?)?.toInt() ?? 8,
-                                  minute: (r['minute'] as num?)?.toInt() ?? 0,
-                                );
-                              });
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'حذف الجدولة',
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                size: 19, color: Colors.redAccent),
-                            onPressed: () async {
-                              await Rtdb.instance
-                                  .deleteScheduledNotification('${r['id']}');
-                              await _reloadScheduledRules();
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ],
+            _buildControlTile(
+              icon: Icons.system_update_alt_rounded,
+              color: const Color(0xFF4F46E5),
+              title: 'تحديث تطبيق الإدارة',
+              subtitle: 'v$adminFullVersion',
+              onTap: () => showAdminUpdateDialog(context),
             ),
-          ),
+          ],
         ),
-
-        const SizedBox(height: 10),
-
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.engineering_rounded, color: Colors.orange),
-                    SizedBox(width: 8),
-                    Text('🛑 وضع الصيانة السحابي (Maintenance Mode)',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                  ],
-                ),
-                SwitchListTile(
-                  title: const Text('تفعيل وضع الصيانة'),
-                  subtitle: const Text('تعطيل المزامنة مؤقتاً للجميع أثناء ترقية الخوادم'),
-                  value: _maintActive,
-                  onChanged: (v) => setState(() => _maintActive = v),
-                ),
-                TextField(
-                  controller: _maintMsg,
-                  decoration: const InputDecoration(labelText: 'رسالة الصيانة التوضيحية'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed: () async {
-                    await Rtdb.instance.setMaintenanceMode(
-                      active: _maintActive,
-                      message: _maintMsg.text.trim(),
-                    );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('تم تحديث وضع الصيانة بالسحابة ✓')),
-                      );
-                    }
-                  },
-                  child: const Text('حفظ إعداد وضع الصيانة'),
-                ),
-              ],
+        _buildSectionTitle('المساحات والتنبيهات', Icons.hub_outlined),
+        GridView.count(
+          crossAxisCount: MediaQuery.of(context).size.width >= 700 ? 3 : 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 1.45,
+          children: [
+            _buildControlTile(
+              icon: Icons.storefront_rounded,
+              color: const Color(0xFF0EA5E9),
+              title: 'إدارة المساحات',
+              subtitle: 'تبديل سريع وكود الاسترجاع',
+              onTap: () => showAdminCompactWorkspacesDialog(context),
             ),
-          ),
-        ),
-
-        const SizedBox(height: 10),
-
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.system_update_alt_rounded, color: Colors.blue),
-                    SizedBox(width: 8),
-                    Text('🚀 فرض التحديث الإجباري (Force Update)',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _minBuildCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'الحد الأدنى لرقم البناء (Build)'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _minVerCtrl,
-                        decoration: const InputDecoration(labelText: 'رقم الإصدار (Version)'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed: () async {
-                    final b = int.tryParse(_minBuildCtrl.text.trim()) ?? 162;
-                    await Rtdb.instance.setForceUpdateMinVersion(b, _minVerCtrl.text.trim());
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('تم تطبيق سياسة التحديث الإجباري ✓')),
-                      );
-                    }
-                  },
-                  child: const Text('حفظ سياسة التحديث الإجباري'),
-                ),
-              ],
+            _buildControlTile(
+              icon: Icons.campaign_rounded,
+              color: const Color(0xFF7C3AED),
+              title: 'تنبيه جماعي شامل',
+              subtitle: 'بث فوري لكل الأجهزة',
+              onTap: _openBroadcastDialog,
             ),
-          ),
-        ),
-
-        const SizedBox(height: 10),
-
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.auto_delete_rounded, color: Colors.red),
-                    SizedBox(width: 8),
-                    Text('⏱️ فترة بقاء رسائل المجموعات (Retention & Purge)',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<int>(
-                  value: _retentionDays,
-                  decoration: const InputDecoration(labelText: 'مهلة صلاحية وبقاء الرسائل'),
-                  items: const [
-                    DropdownMenuItem(value: 3, child: Text('3 أيام')),
-                    DropdownMenuItem(value: 7, child: Text('أسبوع واحد (7 أيام)')),
-                    DropdownMenuItem(value: 30, child: Text('شهر واحد (30 يوماً)')),
-                  ],
-                  onChanged: (v) => setState(() => _retentionDays = v ?? 7),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          await Rtdb.instance.setGroupChatRetentionDays(_retentionDays);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('تم حفظ فترة البقاء ✓')),
-                            );
-                          }
-                        },
-                        child: const Text('حفظ السياسة'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.tonal(
-                        onPressed: () async {
-                          final count = await Rtdb.instance.purgeOldGroupChatMessages(_retentionDays);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('تم تنظيف $count عملية ورسالة قديمة من السحابة ✓')),
-                            );
-                          }
-                        },
-                        child: const Text('تنظيف فوري الآن'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+            _buildControlTile(
+              icon: Icons.schedule_send_rounded,
+              color: const Color(0xFF0D9488),
+              title: 'إشعارات مجدولة',
+              subtitle: activeRulesCount > 0
+                  ? '$activeRulesCount قاعدة نشطة'
+                  : 'لا توجد قواعد نشطة',
+              onTap: _openScheduledDialog,
             ),
-          ),
+          ],
         ),
+        _buildSectionTitle('حماية النظام والبيانات', Icons.shield_outlined),
+        GridView.count(
+          crossAxisCount: MediaQuery.of(context).size.width >= 700 ? 3 : 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 1.45,
+          children: [
+            _buildControlTile(
+              icon: Icons.engineering_rounded,
+              color: Colors.orange,
+              title: 'وضع الصيانة',
+              subtitle: _maintActive ? 'مفعّل حالياً' : 'متوقف',
+              highlight: _maintActive,
+              onTap: _openMaintenanceDialog,
+            ),
+            _buildControlTile(
+              icon: Icons.rocket_launch_rounded,
+              color: Colors.blue,
+              title: 'التحديث الإجباري',
+              subtitle: 'v$_minVer (#$_minBuild)',
+              onTap: _openForceUpdateDialog,
+            ),
+            _buildControlTile(
+              icon: Icons.auto_delete_rounded,
+              color: Colors.red,
+              title: 'بقاء الرسائل والتنظيف',
+              subtitle: 'الاحتفاظ: $_retentionDays يوم',
+              onTap: _openRetentionDialog,
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
       ],
     );
   }
@@ -7661,70 +7924,6 @@ class _AdminCompactWorkspacesDialogState
             icon: const Icon(Icons.refresh_rounded, size: 18),
             onPressed: _loading ? null : _load,
           ),
-          if (activeWs != null)
-            PopupMenuButton<String>(
-              tooltip: 'خيارات المساحة المحددة',
-              icon: const Icon(Icons.more_vert_rounded, size: 19),
-              padding: EdgeInsets.zero,
-              onSelected: (val) {
-                if (val == 'generate_reset_code' || val == 'change_password') {
-                  showGeneratePasswordResetCodeDialogForEntry(
-                    context,
-                    activeWs,
-                    onRefresh: () {
-                      _load();
-                      widget.onChanged?.call();
-                    },
-                  );
-                } else if (val == 'copy_id') {
-                  copyText(context, 'معرف المساحة', activeWs.workspaceId);
-                } else if (val == 'whatsapp' && activeWs.phone.isNotEmpty) {
-                  openWhatsApp(context, activeWs.phone);
-                }
-              },
-              itemBuilder: (_) => [
-                const PopupMenuItem<String>(
-                  value: 'generate_reset_code',
-                  child: Row(
-                    children: [
-                      Icon(Icons.key_rounded,
-                          size: 18, color: Color(0xFF0284C7)),
-                      SizedBox(width: 8),
-                      Text(
-                        'توليد كود استرجاع كلمة المرور',
-                        style: TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'copy_id',
-                  child: Row(
-                    children: [
-                      Icon(Icons.copy_rounded,
-                          size: 17, color: Color(0xFF475569)),
-                      SizedBox(width: 8),
-                      Text('نسخ معرف المساحة',
-                          style: TextStyle(fontSize: 12.5)),
-                    ],
-                  ),
-                ),
-                if (activeWs.phone.isNotEmpty)
-                  const PopupMenuItem<String>(
-                    value: 'whatsapp',
-                    child: Row(
-                      children: [
-                        Icon(Icons.chat_bubble_outline_rounded,
-                            size: 17, color: Color(0xFF16A34A)),
-                        SizedBox(width: 8),
-                        Text('مراسلة عبر واتساب',
-                            style: TextStyle(fontSize: 12.5)),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
         ],
       ),
       content: SizedBox(
@@ -7867,63 +8066,7 @@ class _AdminCompactWorkspacesDialogState
                                           ],
                                         ),
                                       ),
-                                      PopupMenuButton<String>(
-                                        tooltip: 'خيارات المنشأة',
-                                        icon: const Icon(
-                                            Icons.more_vert_rounded,
-                                            size: 17),
-                                        padding: EdgeInsets.zero,
-                                        onSelected: (val) {
-                                          setState(() => _selected = ws);
-                                          if (val == 'generate_reset_code' || val == 'change_password') {
-                                            showGeneratePasswordResetCodeDialogForEntry(
-                                              context,
-                                              ws,
-                                              onRefresh: () {
-                                                _load();
-                                                widget.onChanged?.call();
-                                              },
-                                            );
-                                          } else if (val == 'copy_id') {
-                                            copyText(context, 'معرف المساحة',
-                                                ws.workspaceId);
-                                          }
-                                        },
-                                        itemBuilder: (_) => const [
-                                          PopupMenuItem<String>(
-                                            value: 'generate_reset_code',
-                                            child: Row(
-                                              children: [
-                                                Icon(Icons.key_rounded,
-                                                    size: 17,
-                                                    color: Color(0xFF0284C7)),
-                                                SizedBox(width: 7),
-                                                Text(
-                                                  'توليد كود استرجاع كلمة المرور',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w800,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          PopupMenuItem<String>(
-                                            value: 'copy_id',
-                                            child: Row(
-                                              children: [
-                                                Icon(Icons.copy_rounded,
-                                                    size: 16,
-                                                    color: Color(0xFF475569)),
-                                                SizedBox(width: 7),
-                                                Text('نسخ معرف المنشأة',
-                                                    style: TextStyle(
-                                                        fontSize: 12)),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+
                                     ],
                                   ),
                                 ),
@@ -7936,9 +8079,25 @@ class _AdminCompactWorkspacesDialogState
         ),
       ),
       actions: [
-        if (activeWs != null)
-          TextButton.icon(
-            style: TextButton.styleFrom(
+        if (activeWs != null) ...[
+          IconButton(
+            tooltip: 'نسخ معرف المساحة',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.copy_rounded,
+                size: 18, color: Color(0xFF475569)),
+            onPressed: () =>
+                copyText(context, 'معرف المساحة', activeWs.workspaceId),
+          ),
+          if (activeWs.phone.isNotEmpty)
+            IconButton(
+              tooltip: 'مراسلة عبر واتساب',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chat_bubble_outline_rounded,
+                  size: 18, color: Color(0xFF16A34A)),
+              onPressed: () => openWhatsApp(context, activeWs.phone),
+            ),
+          FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(
               visualDensity: VisualDensity.compact,
               foregroundColor: const Color(0xFF0284C7),
             ),
@@ -7953,9 +8112,10 @@ class _AdminCompactWorkspacesDialogState
               );
             },
             icon: const Icon(Icons.key_rounded, size: 16),
-            label: const Text('كود استرجاع كلمة المرور',
+            label: const Text('كود الاسترجاع',
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
           ),
+        ],
         TextButton(
           style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
           onPressed: () => Navigator.pop(context),
