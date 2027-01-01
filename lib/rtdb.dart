@@ -284,7 +284,7 @@ class Rtdb {
   bool get isAdminTokenMissing =>
       adminRefreshToken.trim().isEmpty &&
       authToken.trim().isEmpty &&
-      !_tokenAlive &&
+      !(currentOwnerEmail.isNotEmpty && _tokenAlive) &&
       (!_isOfficialProfile ||
           (_effectiveDefaultAdminRefreshToken.isEmpty &&
               !isAdminServiceIdentityConfigured));
