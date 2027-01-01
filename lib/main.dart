@@ -8,6 +8,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'admin_auth_ui.dart';
 import 'admin_updater.dart';
 import 'firebase_usage.dart';
 import 'packages_screen.dart';
@@ -71,7 +72,10 @@ class AdminApp extends StatelessWidget {
           isDense: true,
         ),
       ),
-      home: const HomeScreen(),
+      home: AdminAuthGate(
+        refreshTick: adminRefreshTick,
+        child: const HomeScreen(),
+      ),
     );
   }
 }
@@ -227,6 +231,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: Column(
         children: [
+          ActiveDatabaseBanner(
+            onChanged: () {
+              adminRefreshTick.value++;
+              if (mounted) setState(() {});
+            },
+          ),
           if (Rtdb.instance.isAdminTokenMissing)
             MaterialBanner(
               backgroundColor: const Color(0xFFFEF2F2),
@@ -546,12 +556,75 @@ class _ConfigDialogState extends State<_ConfigDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _url,
+                  readOnly: true,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'رابط Firebase RTDB',
                     hintText: kOfficialRtdbUrl,
-                    prefixIcon: Icon(Icons.cloud_outlined),
+                    helperText:
+                        'للتنقل إلى قاعدة أخرى استخدم «ملفات القواعد» لضمان عزل الجلسات والكاش.',
+                    helperMaxLines: 2,
+                    prefixIcon: const Icon(Icons.cloud_outlined),
+                    suffixIcon: IconButton(
+                      tooltip: 'تبديل أو إضافة قاعدة بيانات',
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                      onPressed: () async {
+                        await showDatabaseProfilesDialog(
+                          context,
+                          onChanged: () {
+                            adminRefreshTick.value++;
+                            if (mounted) {
+                              setState(() {
+                                _url.text = Rtdb.instance.baseUrl;
+                              });
+                            }
+                          },
+                        );
+                      },
+                    ),
                   ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await showDatabaseProfilesDialog(
+                          context,
+                          onChanged: () {
+                            adminRefreshTick.value++;
+                            if (mounted) {
+                              setState(() {
+                                _url.text = Rtdb.instance.baseUrl;
+                              });
+                            }
+                          },
+                        );
+                      },
+                      icon: const Icon(Icons.dns_outlined, size: 17),
+                      label: const Text('ملفات القواعد', style: TextStyle(fontSize: 12)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showAdminDevicesDialog(context),
+                      icon: const Icon(Icons.devices_outlined, size: 17),
+                      label: const Text('الأجهزة المصرح بها', style: TextStyle(fontSize: 12)),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFDC2626),
+                      ),
+                      onPressed: () async {
+                        final nav = Navigator.of(context);
+                        await Rtdb.instance.signOutAdmin();
+                        adminRefreshTick.value++;
+                        if (mounted) nav.pop();
+                      },
+                      icon: const Icon(Icons.logout_rounded, size: 17),
+                      label: const Text('تسجيل الخروج', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -804,11 +877,15 @@ class _ConfigDialogState extends State<_ConfigDialog> {
                   setState(() => _busy = true);
                   try {
                     final pastedToken = _adminToken.text.trim();
-                    if (pastedToken.startsWith('AMf-')) {
-                      await Rtdb.instance.saveAdminRefreshToken(pastedToken);
-                      await Rtdb.instance.save(_url.text);
-                    } else {
-                      await Rtdb.instance.save(_url.text, pastedToken);
+                    if (pastedToken.isNotEmpty) {
+                      if (pastedToken.startsWith('AMf-')) {
+                        await Rtdb.instance.saveAdminRefreshToken(pastedToken);
+                      } else {
+                        await Rtdb.instance.save(
+                          Rtdb.instance.activeProfile.databaseUrl,
+                          pastedToken,
+                        );
+                      }
                     }
                     await Rtdb.instance.saveAiSettings(
                       baseUrl: _aiBaseUrl.text,
@@ -7397,9 +7474,12 @@ class _SystemControlScreenState extends State<SystemControlScreen> {
               icon: Icons.cloud_outlined,
               color: tokenMissing
                   ? const Color(0xFFDC2626)
-                  : const Color(0xFF16A34A),
+                  : databaseEnvironmentColor(
+                      Rtdb.instance.activeProfileEnvironment),
               title: 'قاعدة البيانات',
-              subtitle: tokenMissing ? 'رمز المشرف مفقود' : 'متصل وجاهز',
+              subtitle: tokenMissing
+                  ? 'تسجيل الدخول مطلوب'
+                  : '${Rtdb.instance.activeProfileName} (${Rtdb.instance.activeProfileEnvironment.labelAr})',
               highlight: tokenMissing,
               onTap: () async {
                 await showDialog<void>(
@@ -7482,6 +7562,15 @@ class _SystemControlScreenState extends State<SystemControlScreen> {
               title: 'بقاء الرسائل والتنظيف',
               subtitle: 'الاحتفاظ: $_retentionDays يوم',
               onTap: _openRetentionDialog,
+            ),
+            _buildControlTile(
+              icon: Icons.devices_rounded,
+              color: const Color(0xFF0F766E),
+              title: 'الأجهزة المصرح بها',
+              subtitle: Rtdb.instance.adminDeviceId.isNotEmpty
+                  ? 'إدارة أجهزة الأدمن'
+                  : 'قائمة السماح السحابية',
+              onTap: () => showAdminDevicesDialog(context),
             ),
           ],
         ),

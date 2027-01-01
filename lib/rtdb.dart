@@ -17,10 +17,12 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'database_profiles.dart';
 import 'firebase_usage.dart';
 import 'license_model.dart';
 import 'recovery_packet.dart';
 
+export 'database_profiles.dart';
 export 'license_model.dart';
 
 /// (R-03) أوامر إدارية مقترحة من المساعد تنتظر **موافقة صريحة** من الأدمن.
@@ -124,6 +126,17 @@ class Rtdb {
   String authToken = '';
   String adminRefreshToken = '';
   String adminUid = '';
+
+  // عزل ملفات قواعد البيانات وهوية المالك والأجهزة المصرح بها
+  String activeProfileId = DatabaseProfilesStore.kOfficialProfileId;
+  String activeProfileName = 'الإنتاج الرئيسي';
+  DatabaseEnvironment activeProfileEnvironment = DatabaseEnvironment.production;
+  String activeFirebaseApiKey = kFirebaseApiKey;
+  String currentOwnerEmail = '';
+  String adminDeviceId = '';
+  String deviceAuthStatus = 'unknown'; // unknown | authorized | pending | blocked
+  bool _rememberSession = true;
+  List<DatabaseProfile> databaseProfiles = <DatabaseProfile>[];
 
   static const _kUrl = 'rtdbUrl';
   static const _kAuth = 'rtdbAuth';
@@ -270,34 +283,91 @@ class Rtdb {
 
   bool get isAdminTokenMissing =>
       adminRefreshToken.trim().isEmpty &&
-      _effectiveDefaultAdminRefreshToken.isEmpty &&
-      !isAdminServiceIdentityConfigured &&
-      authToken.trim().isEmpty;
+      authToken.trim().isEmpty &&
+      !_tokenAlive &&
+      (!_isOfficialProfile ||
+          (_effectiveDefaultAdminRefreshToken.isEmpty &&
+              !isAdminServiceIdentityConfigured));
+
+  /// هل توجد جلسة مشرف نشطة غير محظورة تسمح بفتح لوحة التحكم؟
+  bool get _isOfficialProfile =>
+      activeProfileId == DatabaseProfilesStore.kOfficialProfileId;
+
+  bool get hasActiveAdminSession =>
+      deviceAuthStatus != 'blocked' &&
+      deviceAuthStatus != 'pending' &&
+      (_tokenAlive ||
+          adminRefreshToken.trim().isNotEmpty ||
+          authToken.trim().isNotEmpty ||
+          (_isOfficialProfile &&
+              (_effectiveDefaultAdminRefreshToken.isNotEmpty ||
+                  isAdminServiceIdentityConfigured)));
+
+  DatabaseProfile get activeProfile {
+    for (final p in databaseProfiles) {
+      if (p.id == activeProfileId) return p;
+    }
+    return DatabaseProfile.officialProfile(defaultUrl: kOfficialRtdbUrl);
+  }
+
+  /// مفتاح API للقاعدة النشطة فقط (لا يُشارك مفتاح قاعدة مع أخرى عند التخصيص).
+  String get _effectiveApiKey {
+    final k = activeFirebaseApiKey.trim();
+    return k.isNotEmpty ? k : kFirebaseApiKey;
+  }
 
   Future<void> load() async {
     _useRegistryFallback = false;
     _anonAuthFailed = false;
     _adminAuthFailed = false;
+    _rememberSession = true;
     await _ensureTxLoaded();
     final sp = await SharedPreferences.getInstance();
-    baseUrl = (sp.getString(_kUrl) ?? '').trim();
-    if (baseUrl.isEmpty) baseUrl = kOfficialRtdbUrl;
-    authToken = (sp.getString(_kAuth) ?? '').trim();
-    adminRefreshToken = (sp.getString(_kAdminRt) ?? '').trim();
-    if (adminRefreshToken.isEmpty || adminRefreshToken.startsWith('GUEST-')) {
+
+    // معرّف دائم لهذا التثبيت من تطبيق الإدارة (لا يتغير عند تسجيل الخروج).
+    adminDeviceId = await DatabaseProfilesStore.getOrCreateAdminDeviceId(sp);
+
+    // تحميل ملفات قواعد البيانات المعزولة مع التحقق من سلامة كل رابط.
+    databaseProfiles =
+        await DatabaseProfilesStore.loadProfiles(officialUrl: kOfficialRtdbUrl);
+    final savedActiveId = await DatabaseProfilesStore.loadActiveProfileId();
+    final resolved = databaseProfiles.firstWhere(
+      (p) => p.id == savedActiveId,
+      orElse: () => databaseProfiles.first,
+    );
+    _applyActiveProfileMetadata(resolved);
+
+    // تحميل الجلسة المعزولة الخاصة بالقاعدة النشطة فقط.
+    await _loadSessionForProfile(sp, resolved.id);
+
+    // دعم التوافق العكسي لقيمة rtdbUrl القديمة للقاعدة الرسمية فقط إذا كانت صالحة.
+    if (resolved.id == DatabaseProfilesStore.kOfficialProfileId) {
+      final legacyUrl = (sp.getString(_kUrl) ?? '').trim();
+      if (legacyUrl.isNotEmpty) {
+        try {
+          baseUrl = validateFirebaseRtdbUrl(legacyUrl);
+        } catch (_) {
+          baseUrl = resolved.databaseUrl;
+        }
+      }
+      authToken = (sp.getString(_kAuth) ?? '').trim();
+    } else {
+      authToken = '';
+    }
+
+    if (resolved.id == DatabaseProfilesStore.kOfficialProfileId &&
+        (adminRefreshToken.isEmpty || adminRefreshToken.startsWith('GUEST-'))) {
       adminRefreshToken = _effectiveDefaultAdminRefreshToken;
     }
+
     if (adminRefreshToken.isEmpty &&
         authToken.isEmpty &&
+        !_tokenAlive &&
         !isAdminServiceIdentityConfigured) {
       lastAuthError = kMissingAdminRefreshTokenError;
     } else {
       lastAuthError = '';
     }
-    adminUid = sp.getString(_kAdminUid) ?? '';
-    _idToken = sp.getString(_kIdToken) ?? '';
-    _refreshToken = sp.getString(_kRefresh) ?? '';
-    _expiryMs = sp.getInt(_kExpiry) ?? 0;
 
     final storedAiKey = (sp.getString(kAiApiKeyPref) ?? '').trim();
     final storedGeminiKey = (sp.getString('gemini_api_key') ?? '').trim();
@@ -324,20 +394,514 @@ class Rtdb {
       systemPrompt: aiSystemPrompt,
     );
 
-    // تنظيف أي جلسة زائر/مجهولة سابقة حتى لا يُرسل توكن زائر بدلاً من توكن المشرف الرسمي
-    if (adminUid.isNotEmpty && !kOfficialAdminUids.contains(adminUid)) {
+    // تنظيف أي جلسة زائر/مجهولة سابقة على القاعدة الرسمية فقط
+    if (activeProfileId == DatabaseProfilesStore.kOfficialProfileId &&
+        adminUid.isNotEmpty &&
+        !kOfficialAdminUids.contains(adminUid)) {
       _idToken = '';
       _expiryMs = 0;
       adminUid = '';
+      deviceAuthStatus = 'unknown';
       await sp.remove(_kIdToken);
       await sp.remove(_kExpiry);
       await sp.remove(_kAdminUid);
+      await DatabaseProfilesStore.clearProfileSession(sp, activeProfileId);
     }
   }
 
+  void _applyActiveProfileMetadata(DatabaseProfile profile) {
+    activeProfileId = profile.id;
+    activeProfileName = profile.name;
+    activeProfileEnvironment = profile.environment;
+    baseUrl = profile.databaseUrl;
+    activeFirebaseApiKey = profile.firebaseApiKey.trim().isNotEmpty
+        ? profile.firebaseApiKey.trim()
+        : kFirebaseApiKey;
+  }
+
+  Future<void> _loadSessionForProfile(
+    SharedPreferences sp,
+    String profileId,
+  ) async {
+    String readKey(String suffix) =>
+        sp.getString(DatabaseProfilesStore.sessionKey(profileId, suffix)) ?? '';
+    final nsIdToken = readKey('id_token');
+    final nsRefresh = readKey('refresh_token');
+    final nsAdminRt = readKey('admin_rt');
+    final nsAdminUid = readKey('admin_uid');
+    final nsExpiry =
+        sp.getInt(DatabaseProfilesStore.sessionKey(profileId, 'expiry_ms')) ?? 0;
+    final nsEmail = readKey('email');
+    final nsDevStatus = readKey('device_status');
+
+    if (nsIdToken.isNotEmpty || nsAdminRt.isNotEmpty || nsRefresh.isNotEmpty) {
+      _idToken = nsIdToken;
+      _refreshToken = nsRefresh;
+      adminRefreshToken = nsAdminRt.trim();
+      adminUid = nsAdminUid.trim();
+      _expiryMs = nsExpiry;
+      currentOwnerEmail = nsEmail.trim();
+      deviceAuthStatus = nsDevStatus.trim().isNotEmpty ? nsDevStatus.trim() : 'unknown';
+      return;
+    }
+
+    // قراءة المفاتيح القديمة مرة واحدة للقاعدة الرسمية فقط للتوافق مع التحديثات السابقة.
+    if (profileId == DatabaseProfilesStore.kOfficialProfileId) {
+      adminRefreshToken = (sp.getString(_kAdminRt) ?? '').trim();
+      adminUid = (sp.getString(_kAdminUid) ?? '').trim();
+      _idToken = sp.getString(_kIdToken) ?? '';
+      _refreshToken = sp.getString(_kRefresh) ?? '';
+      _expiryMs = sp.getInt(_kExpiry) ?? 0;
+      currentOwnerEmail = '';
+      deviceAuthStatus = 'unknown';
+    } else {
+      adminRefreshToken = '';
+      adminUid = '';
+      _idToken = '';
+      _refreshToken = '';
+      _expiryMs = 0;
+      currentOwnerEmail = '';
+      deviceAuthStatus = 'unknown';
+    }
+  }
+
+  /// إضافة ملف تعريف قاعدة بيانات جديد بعد التحقق الصارم من الرابط.
+  Future<DatabaseProfile> addDatabaseProfile({
+    required String name,
+    required String rawUrl,
+    DatabaseEnvironment environment = DatabaseEnvironment.custom,
+    String firebaseApiKey = '',
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw const FormatException('اسم قاعدة البيانات مطلوب.');
+    }
+    final normalizedUrl = validateFirebaseRtdbUrl(rawUrl);
+    final cleanApiKey = normalizeOptionalFirebaseApiKey(firebaseApiKey);
+
+    if (databaseProfiles.isEmpty) {
+      databaseProfiles =
+          await DatabaseProfilesStore.loadProfiles(officialUrl: kOfficialRtdbUrl);
+    }
+    for (final existing in databaseProfiles) {
+      if (existing.databaseUrl.toLowerCase() == normalizedUrl.toLowerCase()) {
+        throw const FormatException('رابط قاعدة البيانات مضاف مسبقاً في القائمة.');
+      }
+    }
+
+    final profile = DatabaseProfile(
+      id: DatabaseProfilesStore.generateProfileId(),
+      name: cleanName,
+      databaseUrl: normalizedUrl,
+      firebaseApiKey: cleanApiKey,
+      environment: environment,
+      isBuiltIn: false,
+    );
+    databaseProfiles = <DatabaseProfile>[...databaseProfiles, profile];
+    await DatabaseProfilesStore.saveProfiles(databaseProfiles);
+    return profile;
+  }
+
+  /// حذف ملف تعريف قاعدة بيانات مخصصة مع مسح جلستها بالكامل.
+  Future<void> removeDatabaseProfile(String profileId) async {
+    final target = databaseProfiles.firstWhere(
+      (p) => p.id == profileId,
+      orElse: () => throw StateError('ملف قاعدة البيانات غير موجود.'),
+    );
+    if (target.isBuiltIn) {
+      throw StateError('لا يمكن حذف قاعدة الإنتاج الرئيسية.');
+    }
+    final sp = await SharedPreferences.getInstance();
+    await DatabaseProfilesStore.clearProfileSession(sp, profileId);
+    databaseProfiles =
+        databaseProfiles.where((p) => p.id != profileId).toList();
+    await DatabaseProfilesStore.saveProfiles(databaseProfiles);
+    if (activeProfileId == profileId) {
+      await switchDatabaseProfile(DatabaseProfilesStore.kOfficialProfileId);
+    }
+  }
+
+  /// التبديل الآمن والمعزول إلى قاعدة بيانات أخرى.
+  /// يمسح التوكنات في الذاكرة والكاش المحلي والإجراءات المعلقة قبل تحميل جلسة القاعدة الجديدة.
+  Future<void> switchDatabaseProfile(String profileId) async {
+    if (databaseProfiles.isEmpty) {
+      databaseProfiles =
+          await DatabaseProfilesStore.loadProfiles(officialUrl: kOfficialRtdbUrl);
+    }
+    final target = databaseProfiles.firstWhere(
+      (p) => p.id == profileId,
+      orElse: () => throw StateError('ملف قاعدة البيانات المحدد غير موجود.'),
+    );
+    final validatedUrl = validateFirebaseRtdbUrl(target.databaseUrl);
+    final safeTarget = target.copyWith(
+      databaseUrl: validatedUrl,
+      lastConnectedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+
+    // 1. مسح كامل للهوية السابقة والكاش المؤقت في الذاكرة (منع تلوث البيانات أو إرسال التوكن لقاعدة أخرى)
+    _idToken = '';
+    _refreshToken = '';
+    adminRefreshToken = '';
+    adminUid = '';
+    authToken = '';
+    currentOwnerEmail = '';
+    deviceAuthStatus = 'unknown';
+    lastAuthError = '';
+    _adminAuthFailed = false;
+    _anonAuthFailed = false;
+    _useRegistryFallback = false;
+    _expiryMs = 0;
+    clearPendingAdminActions();
+    resetClockCache();
+
+    // 2. مسح كاش أحجام المساحات والتقارير السابقة من القرص
+    final sp = await SharedPreferences.getInstance();
+    await sp.remove('fb_usage_ws_exact_cache_v1');
+    await sp.remove('fb_usage_last_report_v1');
+
+    // 3. تفعيل ملف التعريف الجديد وحفظ الاختيار
+    _applyActiveProfileMetadata(safeTarget);
+    databaseProfiles = databaseProfiles
+        .map((p) => p.id == safeTarget.id ? safeTarget : p)
+        .toList();
+    await DatabaseProfilesStore.saveProfiles(databaseProfiles);
+    await DatabaseProfilesStore.saveActiveProfileId(safeTarget.id);
+
+    // 4. تحميل جلسة القاعدة الجديدة فقط (إن كانت محفوظة مسبقاً لها)
+    await _loadSessionForProfile(sp, safeTarget.id);
+    if (safeTarget.id == DatabaseProfilesStore.kOfficialProfileId &&
+        (adminRefreshToken.isEmpty || adminRefreshToken.startsWith('GUEST-'))) {
+      adminRefreshToken = _effectiveDefaultAdminRefreshToken;
+    }
+    if (adminRefreshToken.isEmpty &&
+        authToken.isEmpty &&
+        !_tokenAlive &&
+        !isAdminServiceIdentityConfigured) {
+      lastAuthError = kMissingAdminRefreshTokenError;
+    }
+  }
+
+  /// تسجيل خروج شامل للقاعدة النشطة فقط دون تغيير معرّف الجهاز الدائم.
+  Future<void> signOutAdmin() async {
+    _idToken = '';
+    _refreshToken = '';
+    adminRefreshToken = '';
+    adminUid = '';
+    authToken = '';
+    currentOwnerEmail = '';
+    deviceAuthStatus = 'unknown';
+    _expiryMs = 0;
+    _adminAuthFailed = false;
+    _anonAuthFailed = false;
+    _useRegistryFallback = false;
+    _rememberSession = false;
+    lastAuthError = kMissingAdminRefreshTokenError;
+    clearPendingAdminActions();
+    resetClockCache();
+
+    final sp = await SharedPreferences.getInstance();
+    await DatabaseProfilesStore.clearProfileSession(sp, activeProfileId);
+    if (activeProfileId == DatabaseProfilesStore.kOfficialProfileId) {
+      await sp.remove(_kIdToken);
+      await sp.remove(_kRefresh);
+      await sp.remove(_kExpiry);
+      await sp.remove(_kAdminRt);
+      await sp.remove(_kAdminUid);
+      await sp.remove(_kAuth);
+    }
+    await sp.remove('fb_usage_ws_exact_cache_v1');
+    await sp.remove('fb_usage_last_report_v1');
+  }
+
+  /// تسجيل دخول تفاعلي للمالك بالبريد وكلمة المرور للقاعدة النشطة فقط.
+  /// لا تُحفظ كلمة المرور مطلقاً، ولا يُحفظ التوكن على القرص إلا إذا اختار المالك «تذكر الجلسة».
+  Future<void> signInWithEmailPassword({
+    required String email,
+    required String password,
+    bool rememberSession = false,
+    String deviceLabel = 'هاتف الإدارة',
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw const FormatException('أدخل بريداً إلكترونياً صحيحاً.');
+    }
+    if (password.isEmpty) {
+      throw const FormatException('أدخل كلمة المرور.');
+    }
+
+    // التحقق من الرابط النشط قبل أي طلب مصادقة
+    baseUrl = validateFirebaseRtdbUrl(baseUrl.isNotEmpty ? baseUrl : kOfficialRtdbUrl);
+
+    final uri = Uri.https(
+      'identitytoolkit.googleapis.com',
+      '/v1/accounts:signInWithPassword',
+      {'key': _effectiveApiKey},
+    );
+    final res = await _http
+        .post(
+          uri,
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': cleanEmail,
+            'password': password,
+            'returnSecureToken': true,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+
+    if (res.statusCode != 200) {
+      String code = '';
+      try {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map && decoded['error'] is Map) {
+          code = '${decoded['error']['message'] ?? ''}';
+        }
+      } catch (_) {}
+      throw Exception(_mapAuthErrorMessage(code, res.statusCode));
+    }
+
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    if (decoded is! Map) {
+      throw Exception('استجابة غير صالحة من خادم الهوية.');
+    }
+    final tok = asStr(decoded['idToken']);
+    final rt = asStr(decoded['refreshToken']);
+    final uid = asStr(decoded['localId']);
+    final expSec = int.tryParse('${decoded['expiresIn'] ?? '3600'}') ?? 3600;
+    if (tok.isEmpty || uid.isEmpty) {
+      throw Exception('تعذّر التحقق من هوية الحساب.');
+    }
+
+    _idToken = tok;
+    _refreshToken = rt;
+    adminRefreshToken = rt;
+    adminUid = uid;
+    authToken = '';
+    currentOwnerEmail = cleanEmail;
+    _expiryMs = DateTime.now().millisecondsSinceEpoch + expSec * 1000;
+    _adminAuthFailed = false;
+    _anonAuthFailed = false;
+    _rememberSession = rememberSession;
+    lastAuthError = '';
+
+    // ضمان وجود معرّف الجهاز الدائم قبل فحص قائمة الأجهزة المصرح بها
+    if (adminDeviceId.isEmpty) {
+      final sp = await SharedPreferences.getInstance();
+      adminDeviceId = await DatabaseProfilesStore.getOrCreateAdminDeviceId(sp);
+    }
+
+    // التحقق السحابي من صلاحيات الجهاز في system/admin_devices
+    try {
+      await _verifyAndRegisterCurrentDevice(deviceLabel: deviceLabel);
+    } catch (e) {
+      await signOutAdmin();
+      rethrow;
+    }
+
+    // تحديث البريد الأخير فقط في ملف تعريف القاعدة (دون كلمة مرور)
+    final updatedProfile = activeProfile.copyWith(
+      lastEmail: cleanEmail,
+      lastConnectedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    databaseProfiles = databaseProfiles
+        .map((p) => p.id == updatedProfile.id ? updatedProfile : p)
+        .toList();
+    await DatabaseProfilesStore.saveProfiles(databaseProfiles);
+
+    if (rememberSession) {
+      await _persistSession();
+    } else {
+      final sp = await SharedPreferences.getInstance();
+      await DatabaseProfilesStore.clearProfileSession(sp, activeProfileId);
+    }
+  }
+
+  String _mapAuthErrorMessage(String code, int status) {
+    final upper = code.toUpperCase();
+    if (upper.contains('INVALID_LOGIN_CREDENTIALS') ||
+        upper.contains('INVALID_PASSWORD') ||
+        upper.contains('EMAIL_NOT_FOUND')) {
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    }
+    if (upper.contains('USER_DISABLED')) {
+      return 'تم تعطيل هذا الحساب في Firebase.';
+    }
+    if (upper.contains('TOO_MANY_ATTEMPTS_TRY_LATER')) {
+      return 'تم حظر المحاولات مؤقتاً بسبب كثرة المحاولات الفاشلة. حاول لاحقاً.';
+    }
+    if (upper.contains('API_KEY_INVALID')) {
+      return 'مفتاح Firebase Web API Key الخاص بهذه القاعدة غير صالح.';
+    }
+    return 'فشل تسجيل الدخول ($status${code.isNotEmpty ? ': $code' : ''}).';
+  }
+
+  Future<void> _verifyAndRegisterCurrentDevice({
+    String deviceLabel = 'هاتف الإدارة',
+  }) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cleanLabel =
+        deviceLabel.trim().isNotEmpty ? deviceLabel.trim() : 'هاتف الإدارة';
+
+    final uri = await _u('system/admin_devices', null, _idToken);
+    final res = await _http.get(uri).timeout(const Duration(seconds: 20));
+    await _recordHttpTraffic(receivedBytes: res.bodyBytes.length);
+
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      throw Exception(
+        'هذا الحساب لا يملك صلاحية إدارة قاعدة البيانات «$activeProfileName». '
+        'تأكد من أن الحساب ضمن المشرفين المعتمدين في قواعد القاعدة.',
+      );
+    }
+    if (res.statusCode != 200) {
+      throw Exception('تعذّر التحقق من صلاحية الجهاز (${res.statusCode}).');
+    }
+
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    final devicesMap = decoded is Map ? decoded : <dynamic, dynamic>{};
+
+    if (devicesMap.isEmpty) {
+      // أول تسجيل دخول للمالك: تسجيل هذا الجهاز كجهاز معتمد تلقائياً
+      await _putDeviceRecord(adminDeviceId, <String, dynamic>{
+        'label': cleanLabel,
+        'owner_email': currentOwnerEmail,
+        'uid': adminUid,
+        'status': 'approved',
+        'created_at': nowMs,
+        'last_seen_at': nowMs,
+      });
+      deviceAuthStatus = 'authorized';
+      return;
+    }
+
+    final existingRaw = devicesMap[adminDeviceId];
+    if (existingRaw is Map) {
+      final status = '${existingRaw['status'] ?? ''}'.trim().toLowerCase();
+      if (status == 'blocked' || status == 'revoked') {
+        deviceAuthStatus = 'blocked';
+        throw Exception(
+          'تم حظر هذا الجهاز ($adminDeviceId) من إدارة هذه القاعدة.',
+        );
+      }
+      if (status == 'approved') {
+        await _patchDeviceRecord(adminDeviceId, <String, dynamic>{
+          'last_seen_at': nowMs,
+          'owner_email': currentOwnerEmail,
+          'uid': adminUid,
+        });
+        deviceAuthStatus = 'authorized';
+        return;
+      }
+      deviceAuthStatus = 'pending';
+      throw Exception(
+        'هذا الجهاز ($adminDeviceId) بانتظار موافقة المالك من جهاز معتمد.',
+      );
+    }
+
+    final hasApproved = devicesMap.values.any(
+      (v) => v is Map && '${v['status'] ?? ''}'.toLowerCase() == 'approved',
+    );
+    if (!hasApproved) {
+      await _putDeviceRecord(adminDeviceId, <String, dynamic>{
+        'label': cleanLabel,
+        'owner_email': currentOwnerEmail,
+        'uid': adminUid,
+        'status': 'approved',
+        'created_at': nowMs,
+        'last_seen_at': nowMs,
+      });
+      deviceAuthStatus = 'authorized';
+      return;
+    }
+
+    // يوجد أجهزة معتمدة مسبقاً: إضافة طلب انضمام معلّق بانتظار الموافقة
+    await _putDeviceRecord(adminDeviceId, <String, dynamic>{
+      'label': cleanLabel,
+      'owner_email': currentOwnerEmail,
+      'uid': adminUid,
+      'status': 'pending',
+      'created_at': nowMs,
+      'last_seen_at': nowMs,
+    });
+    deviceAuthStatus = 'pending';
+    throw Exception(
+      'جهاز جديد غير معتمد! تم تسجيل طلب للجهاز ($adminDeviceId). '
+      'افتح «الأجهزة المصرح بها» من جهازك المعتمد للموافقة عليه.',
+    );
+  }
+
+  Future<void> _putDeviceRecord(String id, Map<String, dynamic> data) async {
+    final body = jsonEncode(data);
+    final res = await _http
+        .put(
+          await _u('system/admin_devices/$id', null, _idToken),
+          headers: const {'Content-Type': 'application/json'},
+          body: body,
+        )
+        .timeout(const Duration(seconds: 20));
+    await _recordHttpTraffic(
+      sentBytes: utf8.encode(body).length,
+      receivedBytes: res.bodyBytes.length,
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw _fail('حفظ جهاز الإدارة', 'system/admin_devices/$id', res.statusCode, res.body);
+    }
+  }
+
+  Future<void> _patchDeviceRecord(String id, Map<String, dynamic> data) async {
+    final body = jsonEncode(data);
+    final res = await _http
+        .patch(
+          await _u('system/admin_devices/$id', null, _idToken),
+          headers: const {'Content-Type': 'application/json'},
+          body: body,
+        )
+        .timeout(const Duration(seconds: 20));
+    await _recordHttpTraffic(
+      sentBytes: utf8.encode(body).length,
+      receivedBytes: res.bodyBytes.length,
+    );
+  }
+
+  /// جلب قائمة أجهزة الإدارة المصرح بها والمعلّقة والمحظورة للقاعدة النشطة.
+  Future<List<AdminDeviceRecord>> fetchAdminDevices() async {
+    final raw = await _get('system/admin_devices');
+    if (raw is! Map) return const <AdminDeviceRecord>[];
+    final items = <AdminDeviceRecord>[];
+    raw.forEach((k, v) {
+      if (v is Map) {
+        items.add(AdminDeviceRecord.fromMap('$k', v));
+      }
+    });
+    items.sort((a, b) => b.lastSeenAtMs.compareTo(a.lastSeenAtMs));
+    return items;
+  }
+
+  /// تحديث حالة جهاز إدارة (approved أو blocked).
+  Future<void> updateAdminDeviceStatus(String deviceId, String status) async {
+    if (status != 'approved' && status != 'blocked') {
+      throw ArgumentError('حالة الجهاز غير مدعومة: $status');
+    }
+    await _patch('system/admin_devices/$deviceId', <String, dynamic>{
+      'status': status,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  /// إزالة جهاز من قائمة أجهزة الإدارة (لا يمكن حذف الجهاز الحالي النشط).
+  Future<void> removeAdminDevice(String deviceId) async {
+    if (deviceId == adminDeviceId) {
+      throw StateError('لا يمكنك حذف الجهاز الحالي أثناء استخدامه.');
+    }
+    await _delete('system/admin_devices/$deviceId');
+  }
+
   Future<void> save(String url, [String auth = '']) async {
-    baseUrl = url.trim().replaceAll(RegExp(r'/+$'), '');
-    if (baseUrl.isEmpty) baseUrl = kOfficialRtdbUrl;
+    final trimmed = url.trim().replaceAll(RegExp(r'/+$'), '');
+    baseUrl = trimmed.isEmpty
+        ? (activeProfile.databaseUrl.isNotEmpty
+            ? activeProfile.databaseUrl
+            : kOfficialRtdbUrl)
+        : validateFirebaseRtdbUrl(trimmed);
     authToken = auth.trim();
     final sp = await SharedPreferences.getInstance();
     await sp.setString(_kUrl, baseUrl);
@@ -414,7 +978,13 @@ class Rtdb {
     adminRefreshToken = rt.trim().replaceAll(RegExp(r'\s+'), '');
     _adminAuthFailed = false;
     final sp = await SharedPreferences.getInstance();
-    await sp.setString(_kAdminRt, adminRefreshToken);
+    await sp.setString(
+      DatabaseProfilesStore.sessionKey(activeProfileId, 'admin_rt'),
+      adminRefreshToken,
+    );
+    if (_isOfficialProfile) {
+      await sp.setString(_kAdminRt, adminRefreshToken);
+    }
     _idToken = '';
     _expiryMs = 0;
     if (adminRefreshToken.isNotEmpty) {
@@ -446,18 +1016,29 @@ class Rtdb {
         _idToken = '';
         _expiryMs = 0;
         final sp = await SharedPreferences.getInstance();
-        await sp.setString(_kAdminRt, adminRefreshToken);
+        await sp.setString(
+          DatabaseProfilesStore.sessionKey(activeProfileId, 'admin_rt'),
+          adminRefreshToken,
+        );
+        if (_isOfficialProfile) {
+          await sp.setString(_kAdminRt, adminRefreshToken);
+        }
       }
     }
     if (authToken.trim().isNotEmpty) return authToken.trim();
 
-    if (adminRefreshToken.isEmpty || adminRefreshToken.startsWith('GUEST-')) {
+    if (_isOfficialProfile &&
+        (adminRefreshToken.isEmpty || adminRefreshToken.startsWith('GUEST-'))) {
       adminRefreshToken = _effectiveDefaultAdminRefreshToken;
     }
 
     // 2. إذا وُجد رمز المشرف: الأولوية المطلقة لهوية المشرف الرسمية
     if (adminRefreshToken.isNotEmpty && !_adminAuthFailed) {
-      if (!force && _tokenAlive && kOfficialAdminUids.contains(adminUid)) {
+      if (!force &&
+          _tokenAlive &&
+          (!_isOfficialProfile ||
+              kOfficialAdminUids.contains(adminUid) ||
+              deviceAuthStatus == 'authorized')) {
         return _idToken;
       }
       final adminTok = await _signInAsAdmin();
@@ -465,9 +1046,10 @@ class Rtdb {
     }
 
     // 2.ب إذا كانت هوية خدمة الأدمن مهيّأة عبر --dart-define من GitHub Secrets:
-    // نُفضّلها قبل محاولة الدخول المجهول حتى لا نحصل على UID زائر بلا صلاحيات.
+    // تُطبَّق على القاعدة الرسمية فقط ولا تُرسل أبداً لقاعدة بيانات مخصصة.
     if (!force && _tokenAlive) return _idToken;
-    if (clientOverride == null &&
+    if (_isOfficialProfile &&
+        clientOverride == null &&
         isAdminServiceIdentityConfigured &&
         !_anonAuthFailed) {
       for (final ep in const [
@@ -478,7 +1060,7 @@ class Rtdb {
           final r2 = await _http
               .post(
                 Uri.https(
-                    'identitytoolkit.googleapis.com', ep, {'key': kFirebaseApiKey}),
+                    'identitytoolkit.googleapis.com', ep, {'key': _effectiveApiKey}),
                 headers: {'Content-Type': 'application/json'},
                 body: jsonEncode({
                   'email': kAdminServiceEmail.trim(),
@@ -510,7 +1092,13 @@ class Rtdb {
       }
     }
 
-    // 3. التراجع للهوية المجهولة فقط عند غياب رمز المشرف وهوية الخدمة
+    // 3. منع التراجع للهوية المجهولة في التطبيق الفعلي (يُسمح بها في اختبارات المحاكاة فقط)
+    if (clientOverride == null) {
+      if (lastAuthError.isEmpty) {
+        lastAuthError = 'يرجى تسجيل الدخول بحساب المالك لإدارة هذه القاعدة.';
+      }
+      return _idToken;
+    }
     if (_anonAuthFailed && clientOverride == null) return _idToken;
     final refresh = force && _refreshToken.isNotEmpty;
     try {
@@ -519,9 +1107,9 @@ class Rtdb {
           : {'returnSecureToken': true};
       final uri = refresh
           ? Uri.https('securetoken.googleapis.com', '/v1/token',
-              {'key': kFirebaseApiKey})
+              {'key': _effectiveApiKey})
           : Uri.https('identitytoolkit.googleapis.com', '/v1/accounts:signUp',
-              {'key': kFirebaseApiKey});
+              {'key': _effectiveApiKey});
       final res = await _http
           .post(uri,
               headers: {'Content-Type': 'application/json'},
@@ -566,7 +1154,8 @@ class Rtdb {
     try {
       var tokenToUse =
           adminRefreshToken.trim().replaceAll(RegExp(r'\s+'), '');
-      if (tokenToUse.isEmpty || tokenToUse.startsWith('GUEST-')) {
+      if (_isOfficialProfile &&
+          (tokenToUse.isEmpty || tokenToUse.startsWith('GUEST-'))) {
         tokenToUse = _effectiveDefaultAdminRefreshToken;
       }
       if (tokenToUse.isEmpty) return _idToken;
@@ -574,7 +1163,7 @@ class Rtdb {
       final res = await _http
           .post(
               Uri.https('securetoken.googleapis.com', '/v1/token',
-                  {'key': kFirebaseApiKey}),
+                  {'key': _effectiveApiKey}),
               headers: {'Content-Type': 'application/json'},
               body: jsonEncode({
                 'grant_type': 'refresh_token',
@@ -593,8 +1182,16 @@ class Rtdb {
       final rt = asStr(m['refresh_token']);
       if (rt.isNotEmpty) {
         adminRefreshToken = rt;
-        final sp = await SharedPreferences.getInstance();
-        await sp.setString(_kAdminRt, adminRefreshToken);
+        if (_rememberSession) {
+          final sp = await SharedPreferences.getInstance();
+          await sp.setString(
+            DatabaseProfilesStore.sessionKey(activeProfileId, 'admin_rt'),
+            adminRefreshToken,
+          );
+          if (activeProfileId == DatabaseProfilesStore.kOfficialProfileId) {
+            await sp.setString(_kAdminRt, adminRefreshToken);
+          }
+        }
       }
       final uid = asStr(m['user_id']);
       if (uid.isNotEmpty) adminUid = uid;
@@ -603,9 +1200,15 @@ class Rtdb {
           (int.tryParse(exp) ?? 3600) * 1000;
       lastAuthError = '';
       await _persistSession();
-      if (adminUid.isNotEmpty) {
+      if (_rememberSession && adminUid.isNotEmpty) {
         final sp = await SharedPreferences.getInstance();
-        await sp.setString(_kAdminUid, adminUid);
+        await sp.setString(
+          DatabaseProfilesStore.sessionKey(activeProfileId, 'admin_uid'),
+          adminUid,
+        );
+        if (activeProfileId == DatabaseProfilesStore.kOfficialProfileId) {
+          await sp.setString(_kAdminUid, adminUid);
+        }
       }
       return _idToken;
     } catch (e) {
@@ -615,13 +1218,52 @@ class Rtdb {
   }
 
   Future<void> _persistSession() async {
+    if (!_rememberSession) return;
     try {
       final sp = await SharedPreferences.getInstance();
-      await sp.setString(_kIdToken, _idToken);
-      await sp.setString(_kRefresh, _refreshToken);
-      await sp.setInt(_kExpiry, _expiryMs);
+      await sp.setString(
+        DatabaseProfilesStore.sessionKey(activeProfileId, 'id_token'),
+        _idToken,
+      );
+      await sp.setString(
+        DatabaseProfilesStore.sessionKey(activeProfileId, 'refresh_token'),
+        _refreshToken,
+      );
+      await sp.setInt(
+        DatabaseProfilesStore.sessionKey(activeProfileId, 'expiry_ms'),
+        _expiryMs,
+      );
       if (adminRefreshToken.isNotEmpty) {
-        await sp.setString(_kAdminRt, adminRefreshToken);
+        await sp.setString(
+          DatabaseProfilesStore.sessionKey(activeProfileId, 'admin_rt'),
+          adminRefreshToken,
+        );
+      }
+      if (adminUid.isNotEmpty) {
+        await sp.setString(
+          DatabaseProfilesStore.sessionKey(activeProfileId, 'admin_uid'),
+          adminUid,
+        );
+      }
+      if (currentOwnerEmail.isNotEmpty) {
+        await sp.setString(
+          DatabaseProfilesStore.sessionKey(activeProfileId, 'email'),
+          currentOwnerEmail,
+        );
+      }
+      if (deviceAuthStatus.isNotEmpty) {
+        await sp.setString(
+          DatabaseProfilesStore.sessionKey(activeProfileId, 'device_status'),
+          deviceAuthStatus,
+        );
+      }
+      if (activeProfileId == DatabaseProfilesStore.kOfficialProfileId) {
+        await sp.setString(_kIdToken, _idToken);
+        await sp.setString(_kRefresh, _refreshToken);
+        await sp.setInt(_kExpiry, _expiryMs);
+        if (adminRefreshToken.isNotEmpty) {
+          await sp.setString(_kAdminRt, adminRefreshToken);
+        }
       }
     } catch (_) {}
   }
