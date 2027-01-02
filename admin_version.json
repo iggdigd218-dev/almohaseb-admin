@@ -1,9 +1,9 @@
 {
-  "version": "1.9.0+71",
-  "sha256": "51ea5e62eeca897634fe1310862bdfc8b8f2e466bad1025270217f75a44068e2",
+  "version": "1.9.1+72",
+  "sha256": "1a6c1765c715f4c16fa8cb2cecb8c98f39af1cd5f85897a3161265a58f8b5dce",
   "sha256Variants": {
-    "arm64": "51ea5e62eeca897634fe1310862bdfc8b8f2e466bad1025270217f75a44068e2",
-    "armv7": "2256e2cdf45d699440ce5a68b007f31277a01e32c94cd0db63374d02c7467f9c"
+    "arm64": "1a6c1765c715f4c16fa8cb2cecb8c98f39af1cd5f85897a3161265a58f8b5dce",
+    "armv7": "a0eac6a9e1c409ffdf8503e886a5d25e540582b0df225aea54fa5de36c181995"
   },
   "releaseUrl": "https://github.com/iggdigd218-dev/almohaseb-admin/releases/tag/admin-latest",
   "downloads": {
@@ -20,6 +20,6 @@
       "armv7": "https://github.com/iggdigd218-dev/almohaseb-admin/releases/download/admin-latest/license-admin-armv7.apk"
     }
   },
-  "publishedAt": "2027-01-01T05:20:45Z",
-  "notes": "v1.9.0+71:\n• إزالة تضمين بيانات الدخول الإدارية من ملف APK واستبدالها بتسجيل دخول المالك + قائمة الأجهزة المصرح بها.\n• إضافة مبدّل ملفات قواعد البيانات الآمن بعزل كامل للجلسات والكاش والتحقق الصارم من رابط HTTPS."
+  "publishedAt": "2027-01-02T12:30:25Z",
+  "notes": "v1.9.1+72:\n• اعتماد معرّف حساب المالك الرسمي الجديد وحفظ جلسته بأمان عبر إعادة التشغيل."
 }
