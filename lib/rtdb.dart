@@ -64,6 +64,7 @@ const Set<String> kOfficialAdminUids = <String>{
   'pMg61gJrMWYf97kr3Q7qVGXLnK72',
   'aLO3G0EZ7tP8ymfn0jEkd0dUIv43',
   'xmgIo7KmvwcZHD3MAbswG8QRq5V2',
+  'LlwZEqVEKWRKxW1qFiyLHZKQpNs2',
 };
 
 /// هوية خدمة الأدمن المستخدمة في مسار `accounts:signInWithPassword` عند تعطيل

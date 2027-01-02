@@ -272,6 +272,40 @@ void main() {
         isNull,
       );
     });
+
+    test('retains remembered session for owner UID LlwZEqVEKWRKxW1qFiyLHZKQpNs2 across reload',
+        () async {
+      const ownerUid = 'LlwZEqVEKWRKxW1qFiyLHZKQpNs2';
+      expect(kOfficialAdminUids, contains(ownerUid));
+      final rtdb = Rtdb.instance;
+      rtdb.clientOverride = MockClient((req) async {
+        if (req.url.host == 'identitytoolkit.googleapis.com') {
+          return _jsonResp({
+            'idToken': 'IDTOK-OWNER',
+            'refreshToken': 'RT-OWNER',
+            'localId': ownerUid,
+            'expiresIn': '3600',
+          });
+        }
+        if (req.url.path.endsWith('/system/admin_devices.json')) {
+          return _jsonResp(null);
+        }
+        if (req.method == 'PUT' && req.url.path.contains('/system/admin_devices/')) {
+          return _jsonResp({'status': 'approved'});
+        }
+        return _jsonResp({});
+      });
+      await rtdb.signInWithEmailPassword(
+        email: 'owner@almohaseb.app',
+        password: 'StrongPassword123',
+        rememberSession: true,
+      );
+      expect(rtdb.hasActiveAdminSession, isTrue);
+      expect(rtdb.adminUid, ownerUid);
+      await rtdb.load();
+      expect(rtdb.hasActiveAdminSession, isTrue);
+      expect(rtdb.adminUid, ownerUid);
+    });
   });
 
   group('AdminAuthGate & SignIn UI', () {
